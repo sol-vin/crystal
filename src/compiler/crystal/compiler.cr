@@ -460,7 +460,7 @@ module Crystal
       stdout.puts command.sub(%("${@}"), args && Process.quote(args))
     end
 
-    private def linker_command(program : Program, object_names, output_filename, output_dir, expand = false)
+    protected def linker_command(program : Program, object_names, output_filename, output_dir, expand = false)
       codegen_target = program.codegen_target
 
       if codegen_target.msvc?
@@ -507,10 +507,27 @@ module Crystal
         end
 
         {linker, cmd, nil}
+      elsif codegen_target.emscripten?
+        link_flags = @link_flags || ""
+        link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
+        {% unless LibLLVM::IS_LT_240 %}
+          link_flags += " -fwasm-exceptions" unless link_flags.includes?("wasm-exceptions")
+        {% end %}
+        {% if flag?(:win32) %}
+          if output_dir
+            return gnu_windows_linker_command("emcc", program, object_names, output_filename, output_dir, link_flags, expand)
+          end
+        {% end %}
+        {"emcc", %(emcc "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       elsif codegen_target.wasm?
         link_flags = @link_flags || ""
         link_flags += " -lc"
         ld = codegen_target.environment == "wasip1" ? "wasm-ld" : "wasm-component-ld"
+        {% if flag?(:win32) %}
+          if output_dir
+            return gnu_windows_linker_command(ld, program, object_names, output_filename, output_dir, link_flags, expand)
+          end
+        {% end %}
         {ld, %(#{ld} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       elsif program.has_flag? "avr"
         link_flags = @link_flags || ""
@@ -520,26 +537,7 @@ module Crystal
         link_flags = @link_flags || ""
         link_flags += " -Wl,--stack,0x800000"
         link_flags = use_modern_linker(link_flags)
-        lib_flags = program.lib_flags(@cross_compile)
-        lib_flags = expand_lib_flags(lib_flags) if expand
-        cmd = %(#{DEFAULT_LINKER} #{Process.quote_windows(object_names)} -o #{Process.quote_windows(output_filename)} #{link_flags} #{lib_flags}).gsub('\n', ' ')
-
-        if cmd.size > 32000
-          # The command line would be too big, pass the args through a file instead.
-          # GCC response file does not interpret those args as shell-escaped
-          # arguments, we must rebuild the whole command line
-          args_filename = "#{output_dir}/linker_args.txt"
-          File.open(args_filename, "w") do |f|
-            object_names.each do |object_name|
-              f << object_name.gsub(GCC_RESPONSE_FILE_TR) << ' '
-            end
-            f << "-o " << output_filename.gsub(GCC_RESPONSE_FILE_TR) << ' '
-            f << link_flags << ' ' << lib_flags
-          end
-          cmd = "#{DEFAULT_LINKER} #{Process.quote_windows("@" + args_filename)}"
-        end
-
-        {DEFAULT_LINKER, cmd, nil}
+        gnu_windows_linker_command(DEFAULT_LINKER, program, object_names, output_filename, output_dir, link_flags, expand)
       else
         link_flags = @link_flags || ""
         link_flags += " -rdynamic"
@@ -554,6 +552,29 @@ module Crystal
 
         {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       end
+    end
+
+    private def gnu_windows_linker_command(linker, program, object_names, output_filename, output_dir, link_flags, expand)
+      lib_flags = program.lib_flags(@cross_compile)
+      lib_flags = expand_lib_flags(lib_flags) if expand
+      cmd = %(#{linker} #{Process.quote_windows(object_names)} -o #{Process.quote_windows(output_filename)} #{link_flags} #{lib_flags}).gsub('\n', ' ')
+
+      if cmd.size > 32000 && output_dir
+        # The command line would be too big, pass the args through a file instead.
+        # GCC response file does not interpret those args as shell-escaped
+        # arguments, we must rebuild the whole command line
+        args_filename = "#{output_dir}/linker_args.txt"
+        File.open(args_filename, "w") do |f|
+          object_names.each do |object_name|
+            f << object_name.gsub(GCC_RESPONSE_FILE_TR) << ' '
+          end
+          f << "-o " << output_filename.gsub(GCC_RESPONSE_FILE_TR) << ' '
+          f << link_flags << ' ' << lib_flags
+        end
+        cmd = "#{linker} #{Process.quote_windows("@" + args_filename)}"
+      end
+
+      {linker, cmd, nil}
     end
 
     # Tests if `mold` or `lld` are available and prefers them as linkers over
