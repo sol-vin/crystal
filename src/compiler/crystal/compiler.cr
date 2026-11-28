@@ -292,10 +292,10 @@ module Crystal
       program.filename = sources.first.filename
       program.codegen_target = codegen_target
       program.target_machine = create_target_machine
+      program.user_flags.concat @flags
       program.flags << "release" if release?
       program.flags << "debug" unless debug.none?
       program.flags << "static" if static?
-      program.user_flags.concat @flags
       program.flags.concat @flags
       program.define_crystal_constants
       program.wants_doc = wants_doc?
@@ -730,7 +730,13 @@ module Crystal
     end
 
     def create_target_machine
-      @codegen_target.to_target_machine(@mcpu || "", @mattr || "", @optimization_mode, @mcmodel)
+      features = @mattr || ""
+      if @codegen_target.wasm? && @flags.includes?("execution_context")
+        features += ",+atomics" unless features.includes?("atomics")
+        features += ",+bulk-memory" unless features.includes?("bulk-memory")
+        features += ",+mutable-globals" unless features.includes?("mutable-globals")
+      end
+      @codegen_target.to_target_machine(@mcpu || "", features, @optimization_mode, @mcmodel)
     rescue ex : ArgumentError
       stderr.print colorize("Error: ").red.bold
       stderr.print "llc: "

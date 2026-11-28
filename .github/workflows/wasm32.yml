@@ -101,7 +101,7 @@ jobs:
 
       - name: "Build spec/wasm32_std_spec.cr"
         run: |
-          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.wasm --target ${{ matrix.target }} --link-flags="-z stack-size=8388608" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib -Dwithout_mt
+          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.wasm --target ${{ matrix.target }} --link-flags="-z stack-size=8388608" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
         env:
           CRYSTAL_LIBRARY_PATH: "${{ steps.wasi-sdk.outputs.sysroot-path }}/lib/${{ matrix.target }}:/tmp/pcre2/build"
 
