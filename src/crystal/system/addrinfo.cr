@@ -25,7 +25,7 @@ module Crystal::System::Addrinfo
   end
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/addrinfo"
 {% elsif flag?(:unix) %}
   require "./unix/addrinfo"

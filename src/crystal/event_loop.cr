@@ -2,6 +2,8 @@ abstract class Crystal::EventLoop
   def self.backend_class
     {% if flag?(:wasi) %}
       Crystal::EventLoop::Wasi
+    {% elsif flag?(:emscripten) %}
+      Crystal::EventLoop::Emscripten
     {% elsif flag?("evloop=io_uring") %}
       if Crystal::EventLoop::IoUring.supported?
         Crystal::EventLoop::IoUring
@@ -161,6 +163,8 @@ end
 
 {% if flag?(:wasi) %}
   require "./event_loop/wasi"
+{% elsif flag?(:emscripten) %}
+  require "./event_loop/emscripten"
 {% elsif flag?("evloop=io_uring") %}
   require "./event_loop/io_uring"
 {% elsif flag?("evloop=libevent") %}

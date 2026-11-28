@@ -2,7 +2,7 @@
   require "c/ws2tcpip"
   require "c/afunix"
   require "c/netioapi"
-{% elsif flag?(:wasi) %}
+{% elsif flag?(:wasm) %}
   require "c/arpa/inet"
   require "c/netinet/in"
 {% else %}

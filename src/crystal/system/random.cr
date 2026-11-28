@@ -12,6 +12,8 @@ end
 
 {% if flag?(:wasi) %}
   require "./wasi/random"
+{% elsif flag?(:emscripten) %}
+  require "./unix/getentropy"
 {% elsif flag?(:bsd) || flag?(:darwin) %}
   require "./unix/arc4random"
 {% elsif flag?(:linux) && (!flag?(:android) || LibC::ANDROID_API >= 28) %}

@@ -138,7 +138,7 @@ module Crystal::System::Socket
   # def self.network_interface_from_index(index : Int, & : Errno | WinError | WasiError ->) : String
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/socket"
 {% elsif flag?(:unix) %}
   require "./unix/socket"

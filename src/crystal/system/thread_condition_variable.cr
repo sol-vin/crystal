@@ -20,7 +20,7 @@ class Thread
   end
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasi) || (flag?(:emscripten) && flag?(:without_mt)) %}
   require "./wasi/thread_condition_variable"
 {% elsif flag?(:unix) %}
   require "./unix/pthread_condition_variable"
