@@ -153,10 +153,14 @@ describe "Reference" do
       duplicate.x.should eq(original.x)
     end
 
-    pending_wasm32 "calls #finalize on #dup'ed objects" do
-      obj = ReferenceSpec::TestClassWithFinalize.new
-      assert_finalizes("dup") { obj.dup }
-    end
+    {% if flag?(:wasm32) && (!flag?(:emscripten) || flag?(:gc_none) || !flag?(:without_mt)) %}
+      pending "calls #finalize on #dup'ed objects [wasm32]"
+    {% else %}
+      it "calls #finalize on #dup'ed objects" do
+        obj = ReferenceSpec::TestClassWithFinalize.new
+        assert_finalizes("dup") { obj.dup }
+      end
+    {% end %}
   end
 
   describe "#clone" do

@@ -73,6 +73,26 @@ module Crystal
       linker, cmd, _ = compiler.linker_command(program, ["app.o"], "app.js", nil)
       linker.should eq("emcc")
       cmd.should contain("-sSTACK_SIZE=8388608")
+      cmd.should contain("--profiling-funcs")
+      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers")
+
+      compiler_side = Compiler.new
+      compiler_side.cross_compile = true
+      compiler_side.link_flags = "-sSIDE_MODULE=2"
+      _, cmd_side, _ = compiler_side.linker_command(program, ["app.o"], "app.wasm", nil)
+      cmd_side.should_not contain("BINARYEN_EXTRA_PASSES")
+
+      compiler_no_debug = Compiler.new
+      compiler_no_debug.cross_compile = true
+      compiler_no_debug.debug = Debug::None
+      _, cmd_no_debug, _ = compiler_no_debug.linker_command(program, ["app.o"], "app.js", nil)
+      cmd_no_debug.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers,--strip-debug")
+
+      program = Program.new
+      program.codegen_target = Codegen::Target.new("wasm32-unknown-emscripten")
+      program.flags << "gc_none"
+      _, cmd, _ = compiler.linker_command(program, ["app.o"], "app.js", nil)
+      cmd.should_not contain("BINARYEN_EXTRA_PASSES")
 
       program = Program.new
       program.codegen_target = Codegen::Target.new("wasm32-wasip1")
