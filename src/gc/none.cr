@@ -137,7 +137,7 @@ module GC
       raise RuntimeError.from_errno("_beginthreadex") if ret.null?
       ret.as(LibC::HANDLE)
     end
-  {% elsif !flag?(:wasm32) %}
+  {% elsif !flag?(:wasm32) || (flag?(:emscripten) && !flag?(:without_mt)) %}
     # :nodoc:
     def self.pthread_create(thread : LibC::PthreadT*, attr : LibC::PthreadAttrT*, start : Void* -> Void*, arg : Void*)
       LibC.pthread_create(thread, attr, start, arg)
