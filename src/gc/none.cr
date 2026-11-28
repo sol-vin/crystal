@@ -137,7 +137,7 @@ module GC
       raise RuntimeError.from_errno("_beginthreadex") if ret.null?
       ret.as(LibC::HANDLE)
     end
-  {% elsif !flag?(:wasm32) %}
+  {% elsif !flag?(:wasm32) || (flag?(:emscripten) && !flag?(:without_mt)) %}
     # :nodoc:
     def self.pthread_create(thread : LibC::PthreadT*, attr : LibC::PthreadAttrT*, start : Void* -> Void*, arg : Void*)
       LibC.pthread_create(thread, attr, start, arg)
@@ -161,7 +161,7 @@ module GC
 
   {% if !flag?(:without_mt) %}
     # :nodoc:
-    def self.set_stackbottom(thread : Thread, stack_bottom : Void*)
+    def self.set_stackbottom(thread : Void*, stack_bottom : Void*)
       # NOTE we could store stack_bottom per thread,
       #      and return it in `#current_thread_stack_bottom`,
       #      but there is no actual use for that.

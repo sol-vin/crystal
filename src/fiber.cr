@@ -164,6 +164,11 @@ class Fiber
     thread.gc_thread_handler, stack_bottom = GC.current_thread_stack_bottom
     @stack = Stack.new(stack, stack_bottom)
 
+    {% if flag?(:emscripten) %}
+      @context.asyncify_buf = GC.malloc_atomic(Context::ASYNCIFY_STACK_SIZE)
+      Fiber.init_wasm_main_context(pointerof(@context))
+    {% end %}
+
     @name = "main"
 
     Fiber.fibers.push(self)
@@ -366,7 +371,14 @@ class Fiber
   # :nodoc:
   def push_gc_roots : Nil
     # Push the used section of the stack
-    GC.push_stack @context.stack_top, @stack.bottom
+    {% if flag?(:emscripten) %}
+      GC.push_stack @context.em_fiber.stack_ptr, @context.em_fiber.stack_base
+      if !@context.asyncify_buf.null? && @context.em_fiber.asyncify_data.stack_ptr > @context.asyncify_buf
+        GC.push_stack @context.asyncify_buf, @context.em_fiber.asyncify_data.stack_ptr
+      end
+    {% else %}
+      GC.push_stack @context.stack_top, @stack.bottom
+    {% end %}
   end
 
   # :nodoc:

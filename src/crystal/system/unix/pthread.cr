@@ -51,7 +51,11 @@ module Crystal::System::Thread
     # current one, so we also assign to it here
     th.system_handle = current_handle
 
-    th.start
+    {% if flag?(:emscripten) %}
+      ::Fiber.wasm_run_root { th.start; 0 }
+    {% else %}
+      th.start
+    {% end %}
     Pointer(Void).null
   end
 
@@ -168,6 +172,14 @@ module Crystal::System::Thread
       end
       ret = LibC.pthread_attr_destroy(pointerof(attr))
       raise RuntimeError.from_os_error("pthread_attr_destroy", Errno.new(ret)) unless ret == 0
+    {% elsif flag?(:emscripten) %}
+      ret = LibC.pthread_getattr_np(@system_handle, out attr)
+      raise RuntimeError.from_os_error("pthread_getattr_np", Errno.new(ret)) unless ret == 0
+
+      LibC.pthread_attr_getstack(pointerof(attr), pointerof(address), out _)
+
+      ret = LibC.pthread_attr_destroy(pointerof(attr))
+      raise RuntimeError.from_os_error("pthread_attr_destroy", Errno.new(ret)) unless ret == 0
     {% elsif flag?(:linux) %}
       ret = LibC.pthread_getattr_np(@system_handle, out attr)
       raise RuntimeError.from_os_error("pthread_getattr_np", Errno.new(ret)) unless ret == 0
@@ -221,6 +233,8 @@ module Crystal::System::Thread
       LibC.pthread_setname_np(name)
     {% elsif flag?(:netbsd) %}
       LibC.pthread_setname_np(@system_handle, name, nil)
+    {% elsif flag?(:emscripten) %}
+      LibC.emscripten_set_thread_name(@system_handle, name)
     {% elsif LibC.has_method?(:pthread_setname_np) %}
       LibC.pthread_setname_np(@system_handle, name)
     {% elsif LibC.has_method?(:pthread_set_name_np) %}
@@ -234,8 +248,10 @@ module Crystal::System::Thread
   @suspended = Atomic(Bool).new(false)
 
   def self.init_suspend_resume : Nil
-    install_sig_suspend_signal_handler
-    install_sig_resume_signal_handler
+    {% unless flag?(:wasm32) %}
+      install_sig_suspend_signal_handler
+      install_sig_resume_signal_handler
+    {% end %}
   end
 
   private def self.install_sig_suspend_signal_handler
