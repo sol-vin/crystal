@@ -105,7 +105,7 @@ module Crystal::System
     end
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/process"
 {% elsif flag?(:unix) %}
   require "./unix/process"

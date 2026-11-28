@@ -9,7 +9,7 @@ module Crystal::System::Fiber
   # def self.free_stack(stack : Void*, stack_size : Int) : Nil
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/fiber"
 {% elsif flag?(:unix) %}
   require "./unix/fiber"

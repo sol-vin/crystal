@@ -109,3 +109,60 @@ jobs:
         run: |
           mkdir -p tmp
           wasmtime run --dir . --env TMPDIR=./tmp wasm32_std_spec.wasm
+
+  test-emscripten:
+    needs:
+      - build-compiler
+    runs-on: ubuntu-26.04
+    steps:
+      - name: "Download Crystal source"
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: "Install Emscripten SDK"
+        run: |
+          git clone --branch 6.0.12 --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+          /tmp/emsdk/emsdk install 6.0.12
+          /tmp/emsdk/emsdk activate 6.0.12
+          echo "/tmp/emsdk:/tmp/emsdk/upstream/emscripten:$(dirname /tmp/emsdk/node/*/bin/node)" >> "$GITHUB_PATH"
+
+      - name: "Build PCRE2"
+        run: |
+          mkdir -p /tmp/pcre2
+          curl -sL "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.gz" | tar -C /tmp/pcre2 -xzf - --strip-components=1
+          cd /tmp/pcre2
+          emcmake cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DPCRE2_STATIC_PIC=ON \
+            -DPCRE2_SUPPORT_JIT=OFF \
+            -DPCRE2_BUILD_PCRE2GREP=OFF \
+            -DPCRE2_BUILD_TESTS=OFF
+          cmake --build build --parallel
+        env:
+          CFLAGS: "-fwasm-exceptions"
+
+      - name: "Install LLVM 24"
+        run: |
+          curl -sL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          sudo apt-add-repository -y deb http://apt.llvm.org/resolute/ llvm-toolchain-resolute main
+          sudo apt-get install -qy llvm-24-dev
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: compiler
+          path: .build/
+      - run: chmod +x .build/crystal
+
+      - name: "Build spec/wasm32_std_spec.cr"
+        run: |
+          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.js --target wasm32-unknown-emscripten --link-flags="-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib -Dgc_none
+        env:
+          CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build"
+
+      - name: "Run wasm32_std_spec.js"
+        run: |
+          mkdir -p tmp
+          TMPDIR=./tmp node wasm32_std_spec.js

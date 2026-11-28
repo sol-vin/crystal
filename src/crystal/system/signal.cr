@@ -12,7 +12,7 @@ module Crystal::System::Signal
   # def self.ignore(signal) : Nil
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/signal"
 {% elsif flag?(:unix) %}
   require "./unix/signal"
