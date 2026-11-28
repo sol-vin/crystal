@@ -114,10 +114,28 @@ module Crystal
         status = exit(status , ex) rescue 1
         LibC.exit(status)
       })
-      Fiber::ExecutionContext.thread_pool.enter_main_thread_loop(main_user_code_fiber)
+      {% if flag?(:emscripten) %}
+        Fiber.wasm_run_root do
+          Fiber::ExecutionContext.thread_pool.enter_main_thread_loop(main_user_code_fiber)
+          0
+        end
+      {% else %}
+        Fiber::ExecutionContext.thread_pool.enter_main_thread_loop(main_user_code_fiber)
+      {% end %}
 
       # unreachable (the above never returns)
       1
+    {% elsif flag?(:emscripten) %}
+      Fiber.wasm_run_root do
+        status =
+          begin
+            block.call
+            0
+          rescue ex
+            1
+          end
+        exit(status, ex)
+      end
     {% else %}
       status =
         begin

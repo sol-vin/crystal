@@ -511,11 +511,22 @@ module Crystal
       elsif codegen_target.emscripten?
         link_flags = @link_flags || ""
         link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
-        if !program.has_flag?("gc_none") && (program.has_flag?("without_mt") || program.has_flag?("gc_boehm"))
-          unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE")
-            passes = debug.none? ? "--spill-pointers,--strip-debug" : "--spill-pointers"
-            link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes}"
+        unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE") || link_flags.matches?(/ASYNCIFY\s*=/)
+          boehm_gc = !program.has_flag?("gc_none") && (program.has_flag?("without_mt") || program.has_flag?("gc_boehm"))
+          passes = [] of String
+          passes << "--spill-pointers" if boehm_gc
+          passes << "--asyncify"
+          passes << "--pass-arg=asyncify-ignore-imports"
+          passes << "--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline"
+          if boehm_gc
+            passes << "--pass-arg=asyncify-removelist@GC_*"
+            passes << "--pass-arg=asyncify-removelist@platform_get_mem"
           end
+          passes << "--pass-arg=asyncify-removelist@__asan_*" if link_flags.includes?("fsanitize=address")
+          passes << "-O1"
+          passes << "--strip-debug" if debug.none?
+          link_flags += " -sWARN_ON_UNDEFINED_SYMBOLS=0" unless link_flags.includes?("UNDEFINED_SYMBOLS")
+          link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes.join(',')}"
         end
         {% unless LibLLVM::IS_LT_240 %}
           link_flags += " -fwasm-exceptions" unless link_flags.includes?("wasm-exceptions")

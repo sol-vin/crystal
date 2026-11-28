@@ -195,6 +195,17 @@ lib LibGC
   {% end %}
 end
 
+{% if flag?(:emscripten) %}
+  # :nodoc:
+  # Allocates bdwgc heap chunks through libc posix_memalign when bdwgc is built
+  # with -DPLATFORM_GETMEM so bdwgc and dlmalloc do not contend over sbrk().
+  fun platform_get_mem(bytes : LibC::SizeT) : Void*
+    return Pointer(Void).null if LibC.posix_memalign(out ptr, 4096, bytes) != 0
+    ptr.clear(bytes)
+    ptr
+  end
+{% end %}
+
 module GC
   {% unless flag?(:without_mt) %}
     @@lock = uninitialized Crystal::RWLock

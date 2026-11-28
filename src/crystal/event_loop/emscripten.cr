@@ -174,10 +174,11 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
 
     event = Event.new(:sleep, Fiber.current, timeout: duration)
     add_timer(pointerof(event))
-    Fiber.suspend
-
-    return if event.timed_out?
-    delete_timer(pointerof(event))
+    begin
+      Fiber.suspend
+    ensure
+      delete_timer(pointerof(event)) unless event.timed_out?
+    end
   end
 
   def create_resume_event(fiber : Fiber) : Crystal::EventLoop::Event
