@@ -144,6 +144,18 @@ jobs:
         env:
           CFLAGS: "-fwasm-exceptions"
 
+      - name: "Build Boehm GC"
+        run: |
+          mkdir -p /tmp/bdwgc
+          curl -sL "https://github.com/ivmai/bdwgc/releases/download/v8.2.8/gc-8.2.8.tar.gz" | tar -C /tmp/bdwgc -xzf - --strip-components=1
+          cd /tmp/bdwgc
+          emcmake cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -Denable_threads=OFF \
+            -DCMAKE_C_FLAGS="-fPIC -fwasm-exceptions"
+          cmake --build build --parallel
+
       - name: "Install LLVM 24"
         run: |
           curl -sL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
@@ -158,11 +170,13 @@ jobs:
 
       - name: "Build spec/wasm32_std_spec.cr"
         run: |
-          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.js --target wasm32-unknown-emscripten --link-flags="-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib -Dgc_none
+          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.js --target wasm32-unknown-emscripten --link-flags="-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/weak_ref_spec.cr -o weak_ref_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
         env:
-          CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build"
+          CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build:/tmp/bdwgc/build"
 
-      - name: "Run wasm32_std_spec.js"
+      - name: "Run Emscripten specs"
         run: |
           mkdir -p tmp
           TMPDIR=./tmp node wasm32_std_spec.js
+          node weak_ref_spec.js

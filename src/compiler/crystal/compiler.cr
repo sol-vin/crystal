@@ -296,6 +296,7 @@ module Crystal
       program.flags << "release" if release?
       program.flags << "debug" unless debug.none?
       program.flags << "static" if static?
+      program.flags << "wasm_side_module" if codegen_target.emscripten? && @link_flags.try(&.includes?("SIDE_MODULE"))
       program.flags.concat @flags
       program.define_crystal_constants
       program.wants_doc = wants_doc?
@@ -510,6 +511,12 @@ module Crystal
       elsif codegen_target.emscripten?
         link_flags = @link_flags || ""
         link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
+        if !program.has_flag?("gc_none") && (program.has_flag?("without_mt") || program.has_flag?("gc_boehm"))
+          unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE")
+            passes = debug.none? ? "--spill-pointers,--strip-debug" : "--spill-pointers"
+            link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes}"
+          end
+        end
         {% unless LibLLVM::IS_LT_240 %}
           link_flags += " -fwasm-exceptions" unless link_flags.includes?("wasm-exceptions")
         {% end %}
