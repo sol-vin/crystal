@@ -32,11 +32,57 @@ describe Crystal::Codegen::Target do
     target = Target.new("wasm32-wasip2")
     target.environment.should eq("wasip2")
     target.os_name.should eq("wasi")
+    target.object_extension.should eq(".wasm")
+    target.executable_extension.should eq("")
+  end
+
+  it "parses Emscripten triples" do
+    target = Target.new("wasm32-emscripten")
+    target.to_s.should eq("wasm32-unknown-emscripten")
+    target.pointer_bit_width.should eq(32)
+    target.size_bit_width.should eq(32)
+    target.wasm?.should be_true
+    target.emscripten?.should be_true
+    target.wasi?.should be_false
+    target.unix?.should be_true
+    target.musl?.should be_true
+    target.os_name.should eq("emscripten")
+    target.object_extension.should eq(".o")
+    target.executable_extension.should eq(".js")
+
+    target = Target.new("wasm32-unknown-emscripten")
+    target.emscripten?.should be_true
+    target.os_name.should eq("emscripten")
   end
 
   it "parses freebsd version" do
     Target.new("x86_64-unknown-linux-gnu").freebsd_version.should be_nil
     Target.new("x86_64-unknown-freebsd8.0").freebsd_version.should eq(8)
     Target.new("x86_64-unknown-freebsd11.0").freebsd_version.should eq(11)
+  end
+end
+
+module Crystal
+  describe Compiler do
+    it "selects the appropriate WebAssembly linker" do
+      compiler = Compiler.new
+      compiler.cross_compile = true
+
+      program = Program.new
+      program.codegen_target = Codegen::Target.new("wasm32-unknown-emscripten")
+      linker, cmd, _ = compiler.linker_command(program, ["app.o"], "app.js", nil)
+      linker.should eq("emcc")
+      cmd.should contain("-sSTACK_SIZE=8388608")
+
+      program = Program.new
+      program.codegen_target = Codegen::Target.new("wasm32-wasip1")
+      linker, _, _ = compiler.linker_command(program, ["app.wasm"], "app", nil)
+      linker.should eq("wasm-ld")
+
+      program = Program.new
+      program.codegen_target = Codegen::Target.new("wasm32-wasip2")
+      linker, _, _ = compiler.linker_command(program, ["app.wasm"], "app", nil)
+      linker.should eq("wasm-component-ld")
+    end
   end
 end
