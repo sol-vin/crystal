@@ -50,7 +50,7 @@ module Crystal::System::Thread
   # def wake : Nil
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasi) || (flag?(:emscripten) && flag?(:without_mt)) %}
   require "./wasi/thread"
 {% elsif flag?(:unix) %}
   require "./unix/pthread"

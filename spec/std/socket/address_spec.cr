@@ -20,7 +20,7 @@ describe Socket::Address do
       address.should eq Socket::IPAddress.new("192.168.0.1", 8081)
     end
 
-    {% unless flag?(:wasi) %}
+    {% unless flag?(:wasm32) %}
       it "parses UNIX" do
         address = Socket::Address.parse "unix://socket.sock"
         address.should eq Socket::UNIXAddress.new("socket.sock")
@@ -146,7 +146,7 @@ describe Socket::IPAddress do
       address.inspect.should eq "Socket::IPAddress([fe80::3333:4444%3]:8081)"
     end
 
-    {% unless flag?(:wasi) %}
+    {% unless flag?(:wasm32) %}
       it "looks up loopback interface index by name" do
         # loopback interface is usually the first interface, but sometimes it's not
         zone_id = Crystal::System::Socket.network_interface_to_index(loopback_iface) do |error|
@@ -529,7 +529,7 @@ describe Socket::IPAddress do
   end
 end
 
-{% if flag?(:unix) && !flag?(:wasi) %}
+{% if flag?(:unix) && !flag?(:wasm32) %}
   describe "Socket::UNIXAddress" do
     it "transforms into a C struct and back" do
       path = "unix_address.sock"

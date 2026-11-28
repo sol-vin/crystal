@@ -108,7 +108,7 @@ enum Signal : Int32
   # NOTE: `Process.on_terminate` is preferred over `Signal::INT.trap` as a
   # portable alternative which also works on Windows.
   def trap(&handler : Signal ->) : Nil
-    {% if @type.has_constant?("CHLD") && !flag?(:wasi) %}
+    {% if @type.has_constant?("CHLD") && !flag?(:wasm) %}
       if self == CHLD
         Crystal::System::Signal.child_handler = handler
         return
@@ -129,7 +129,7 @@ enum Signal : Int32
   # end
   # ```
   def trap_handler?
-    {% if @type.has_constant?("CHLD") && !flag?(:wasi) %}
+    {% if @type.has_constant?("CHLD") && !flag?(:wasm) %}
       return Crystal::System::Signal.child_handler if self == CHLD
     {% end %}
     Crystal::System::Signal.trap_handler?(self)
