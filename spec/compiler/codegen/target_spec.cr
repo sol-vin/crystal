@@ -97,6 +97,14 @@ module Crystal
       cmd_no_debug.should contain("--spill-pointers,--asyncify,")
       cmd_no_debug.should contain(",-O1,--strip-debug")
 
+      compiler_o3 = Compiler.new
+      compiler_o3.cross_compile = true
+      compiler_o3.link_flags = "-O3 -sALLOW_MEMORY_GROWTH=1"
+      _, cmd_o3, _ = compiler_o3.linker_command(program, ["app.o"], "app.js", nil)
+      cmd_o3.should_not match(/(?:^|\s)-O3(?:\s|$)/)
+      cmd_o3.should contain("--spill-pointers,--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O3")
+      cmd_o3.should contain("-sALLOW_MEMORY_GROWTH=1")
+
       program = Program.new
       program.codegen_target = Codegen::Target.new("wasm32-unknown-emscripten")
       program.flags << "gc_none"

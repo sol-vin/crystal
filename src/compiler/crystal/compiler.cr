@@ -512,6 +512,11 @@ module Crystal
         link_flags = @link_flags || ""
         link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
         unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE") || link_flags.matches?(/ASYNCIFY\s*=/)
+          opt_pass = "-O1"
+          link_flags = link_flags.gsub(/(?:^|\s)(-O[01234sz])(?=\s|$)/) do
+            opt_pass = $1
+            ""
+          end
           boehm_gc = !program.has_flag?("gc_none") && (program.has_flag?("without_mt") || program.has_flag?("gc_boehm"))
           passes = [] of String
           passes << "--spill-pointers" if boehm_gc
@@ -523,7 +528,7 @@ module Crystal
             passes << "--pass-arg=asyncify-removelist@platform_get_mem"
           end
           passes << "--pass-arg=asyncify-removelist@__asan_*" if link_flags.includes?("fsanitize=address")
-          passes << "-O1"
+          passes << opt_pass unless opt_pass == "-O0"
           passes << "--strip-debug" if debug.none?
           link_flags += " -sWARN_ON_UNDEFINED_SYMBOLS=0" unless link_flags.includes?("UNDEFINED_SYMBOLS")
           link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes.join(',')}"
