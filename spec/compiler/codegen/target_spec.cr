@@ -105,6 +105,17 @@ module Crystal
       cmd_o3.should contain("--spill-pointers,--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O3")
       cmd_o3.should contain("-sALLOW_MEMORY_GROWTH=1")
 
+      tmp_dir = File.join(Dir.tempdir, "crystal_wasm_removelist_spec_#{Process.pid}")
+      Dir.mkdir_p(tmp_dir)
+      begin
+        _, cmd_with_dir, _ = compiler_o3.linker_command(program, ["app.o"], "app.js", tmp_dir, expand: true)
+        removelist_path = File.join(tmp_dir, "asyncify_removelist.txt").gsub('\\', '/')
+        cmd_with_dir.should contain("--pass-arg=asyncify-removelist@@#{removelist_path}")
+        File.read(removelist_path).lines.should eq(["__crystal_wasm_fiber_trampoline", "GC_*", "platform_get_mem"])
+      ensure
+        FileUtils.rm_rf(tmp_dir)
+      end
+
       program = Program.new
       program.codegen_target = Codegen::Target.new("wasm32-unknown-emscripten")
       program.flags << "gc_none"

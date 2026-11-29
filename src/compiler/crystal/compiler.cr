@@ -522,12 +522,19 @@ module Crystal
           passes << "--spill-pointers" if boehm_gc
           passes << "--asyncify"
           passes << "--pass-arg=asyncify-ignore-imports"
-          passes << "--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline"
+          removelist = ["__crystal_wasm_fiber_trampoline"]
           if boehm_gc
-            passes << "--pass-arg=asyncify-removelist@GC_*"
-            passes << "--pass-arg=asyncify-removelist@platform_get_mem"
+            removelist << "GC_*"
+            removelist << "platform_get_mem"
           end
-          passes << "--pass-arg=asyncify-removelist@__asan_*" if link_flags.includes?("fsanitize=address")
+          removelist << "__asan_*" if link_flags.includes?("fsanitize=address")
+          if output_dir
+            removelist_file = File.join(output_dir, "asyncify_removelist.txt").gsub('\\', '/')
+            File.write(removelist_file, removelist.join('\n') + "\n")
+            passes << "--pass-arg=asyncify-removelist@@#{removelist_file}"
+          else
+            removelist.each { |fn| passes << "--pass-arg=asyncify-removelist@#{fn}" }
+          end
           passes << opt_pass unless opt_pass == "-O0"
           passes << "--strip-debug" if debug.none?
           link_flags += " -sWARN_ON_UNDEFINED_SYMBOLS=0" unless link_flags.includes?("UNDEFINED_SYMBOLS")

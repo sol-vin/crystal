@@ -116,14 +116,16 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
   {% end %}
 
   private def system_run(blocking : Bool, & : Fiber ->) : Nil
-    if blocking
-      if next_wake = @timers_lock.sync { @timers.next_ready? }
-        now = Crystal::System::Time.instant
-        if next_wake > now
-          System::Thread.sleep(next_wake - now)
+    {% unless flag?(:wasm_side_module) && flag?(:without_mt) %}
+      if blocking
+        if next_wake = @timers_lock.sync { @timers.next_ready? }
+          now = Crystal::System::Time.instant
+          if next_wake > now
+            System::Thread.sleep(next_wake - now)
+          end
         end
       end
-    end
+    {% end %}
 
     loop do
       event = @timers_lock.sync do

@@ -538,9 +538,13 @@ module GC
     LibGC.push_all_eager(stack_top, stack_bottom)
   end
 
+  @@push_other_roots_installed = false
+
   # :nodoc:
   def self.before_collect(&block) : Nil
     @@curr_push_other_roots = block
+    return if @@push_other_roots_installed
+    @@push_other_roots_installed = true
     @@prev_push_other_roots = LibGC.get_push_other_roots
 
     LibGC.set_push_other_roots -> : Nil do
