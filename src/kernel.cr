@@ -589,7 +589,7 @@ end
   {% end %}
 {% end %}
 
-{% unless flag?(:interpreted) || flag?(:wasm32) %}
+{% unless flag?(:interpreted) || flag?(:wasm32) || flag?(:android_gdextension) %}
   # load debug info on start up of the program is executed with CRYSTAL_LOAD_DEBUG_INFO=1
   # this will make debug info available on print_frame that is used by Crystal's segfault handler
   #

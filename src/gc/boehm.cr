@@ -30,12 +30,12 @@ require "crystal/tracing"
   {% else %}
     @[Link("gc-threaded", pkg_config: "bdw-gc-threaded")]
   {% end %}
-{% elsif flag?(:interpreted) || flag?(:wasm) %}
+{% elsif flag?(:interpreted) || flag?(:wasm) || flag?(:android) %}
   # FIXME: We're not using the pkg-config name here because that would resolve the
   # lib flags for libgc including `-lpthread` which the interpreter is not able
   # to load on systems with modern libc where libpthread is only available as an
-  # (empty) static library. On WebAssembly targets, host pkg-config flags must
-  # not leak into cross-compiled linker invocations.
+  # (empty) static library. On WebAssembly and Android targets, host pkg-config
+  # flags must not leak into cross-compiled linker invocations.
   @[Link("gc")]
 {% else %}
   @[Link("gc", pkg_config: "bdw-gc")]
@@ -50,8 +50,8 @@ require "crystal/tracing"
   @[Link(dll: "gc.dll")]
 {% end %}
 lib LibGC
-  {% if flag?(:wasm) %}
-    VERSION = "8.2.0"
+  {% if flag?(:wasm) || flag?(:android) %}
+    VERSION = "8.2.8"
   {% elsif !flag?(:win32) %}
     {% pkg_config_name = ((ann = LibGC.annotations(Link).find(&.["pkg_config"])) && ann["pkg_config"]) || ((ann = LibGC.annotations(Link).find(&.[0])) && ann[0]) %}
     VERSION = {{ `pkg-config #{pkg_config_name} --silence-errors --modversion || printf "0.0.0"`.chomp.stringify }}

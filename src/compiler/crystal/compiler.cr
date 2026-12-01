@@ -218,6 +218,10 @@ module Crystal
     # Program that was created for the last compilation.
     property! program : Program
 
+    # Optional in-process linker callback (e.g. LLD via liblapis_compiler)
+    # Invoked with (program, object_filenames, output_filename, output_dir)
+    property custom_linker : Proc(Program, Array(String), String, String, Nil)? = nil
+
     # Compiles the given *source*, with *output_filename* as the name
     # of the generated executable.
     #
@@ -453,8 +457,14 @@ module Crystal
 
       object_names = [output_filename]
       output_filename = output_filename.rchop(unit.object_extension)
-      _, command, args = linker_command(program, object_names, output_filename, nil)
-      print_command(command, args)
+      if custom_ln = @custom_linker
+        @progress_tracker.stage("Codegen (linking)") do
+          custom_ln.call(program, object_names, output_filename, File.dirname(object_names.first))
+        end
+      else
+        _, command, args = linker_command(program, object_names, output_filename, nil)
+        print_command(command, args)
+      end
     end
 
     private def print_command(command, args)
@@ -676,8 +686,12 @@ module Crystal
       output_filename = File.expand_path(output_filename)
 
       @progress_tracker.stage("Codegen (linking)") do
-        Dir.cd(output_dir) do
-          run_linker *linker_command(program, object_names, output_filename, output_dir, expand: true)
+        if custom_ln = @custom_linker
+          custom_ln.call(program, object_names, output_filename, output_dir)
+        else
+          Dir.cd(output_dir) do
+            run_linker *linker_command(program, object_names, output_filename, output_dir, expand: true)
+          end
         end
       end
 

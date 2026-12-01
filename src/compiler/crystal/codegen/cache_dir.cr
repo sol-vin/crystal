@@ -15,6 +15,10 @@ module Crystal
 
     @dir : String?
 
+    def reset_for_lapis! : Nil
+      @dir = nil
+    end
+
     private def initialize
     end
 

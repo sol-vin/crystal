@@ -1,4 +1,4 @@
-@[Link(ldflags: "/system/lib64/libdl.so")]
+@[Link("dl")]
 lib LibC
   RTLD_LAZY    = 0x00001
   RTLD_NOW     = 0x00002

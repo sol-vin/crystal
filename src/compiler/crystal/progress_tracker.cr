@@ -11,12 +11,17 @@ module Crystal
     getter current_stage_name : String?
     getter stage_progress = 0
     getter stage_progress_total : Int32?
+    property on_stage : Proc(Int32, Int32, String, Float64, Float64, Nil)? = nil
 
     def stage(name, &)
       @current_stage_name = name
 
       print_stats
       print_progress
+      if cb = @on_stage
+        heap_mb = GC.stats.heap_size / 1024.0 / 1024.0
+        cb.call(@current_stage, STAGES, name, -1.0, heap_mb)
+      end
 
       time_start = Time.instant
       retval = yield
@@ -24,6 +29,10 @@ module Crystal
 
       print_stats(time_taken)
       print_progress
+      if cb = @on_stage
+        heap_mb = GC.stats.heap_size / 1024.0 / 1024.0
+        cb.call(@current_stage, STAGES, name, time_taken.total_milliseconds, heap_mb)
+      end
 
       @current_stage += 1
       @stage_progress = 0
