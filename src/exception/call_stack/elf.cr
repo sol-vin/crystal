@@ -1,5 +1,6 @@
 require "crystal/system/unix/elf"
 {% unless flag?(:wasm32) %}
+  require "c/dlfcn"
   require "c/link"
 {% end %}
 
@@ -29,7 +30,27 @@ struct Exception::CallStack
   end
 
   protected def self.load_debug_info_impl : Nil
-    return unless path = Process.executable_path
+    exe_path = Process.executable_path
+    {% unless flag?(:wasm32) %}
+      # When Crystal runs inside a dynamically loaded shared library (`.so`, e.g.
+      # Linux/Android GDExtensions `libgame.so` / `libplugin.so`), `Process.executable_path`
+      # points to the host binary (`godot` or `/system/bin/app_process64`) rather than
+      # this DSO. Resolve our own ELF base address and path via `dladdr` first.
+      if LibC.dladdr(pointerof(@@base_address).as(Void*), out dli) != 0 && !dli.dli_fbase.null? && !dli.dli_fname.null?
+        dso_path = String.new(dli.dli_fname)
+        if !dso_path.empty? && dso_path != exe_path
+          @@base_address = LibC::Elf_Addr.new(dli.dli_fbase.address)
+          unless dso_path.includes?("!/")
+            if dso_prog = Crystal::System::ELF.open(dso_path)
+              preload_dwarf_sections(dso_prog)
+            end
+          end
+          return
+        end
+      end
+    {% end %}
+
+    return unless path = exe_path
     return unless program = Crystal::System::ELF.open(path)
 
     load_base_address(path, program)

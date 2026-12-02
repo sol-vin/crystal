@@ -222,6 +222,10 @@ module Crystal
     # Invoked with (program, object_filenames, output_filename, output_dir)
     property custom_linker : Proc(Program, Array(String), String, String, Nil)? = nil
 
+    # If `true`, emits a single unlinked object file (`<output>.o` / `<output>.obj`)
+    # even when `custom_linker` is unset or cross-compiling.
+    property? emit_obj_only = false
+
     # Compiles the given *source*, with *output_filename* as the name
     # of the generated executable.
     #
@@ -344,9 +348,10 @@ module Crystal
       exit 1
     end
 
-    private def bc_flags_changed?(output_dir)
+    private def bc_flags_changed?(program, output_dir)
       bc_flags_changed = true
-      current_bc_flags = "#{@codegen_target}|#{@mcpu}|#{@mattr}|#{@link_flags}|#{@mcmodel}"
+      sorted_flags = program.flags.to_a.sort!.join(',')
+      current_bc_flags = "#{@codegen_target}|#{@mcpu}|#{@mattr}|#{@link_flags}|#{@mcmodel}|#{sorted_flags}"
       bc_flags_filename = "#{output_dir}/bc_flags#{optimization_mode.suffix}"
       if File.file?(bc_flags_filename)
         previous_bc_flags = File.read(bc_flags_filename).strip
@@ -364,14 +369,16 @@ module Crystal
         end
       {% end %}
 
+      use_single_obj_cross = @emit_obj_only || (@cross_compile && @custom_linker.nil?)
+
       llvm_modules = @progress_tracker.stage("Codegen (crystal)") do
         program.codegen node, debug: debug, frame_pointers: frame_pointers,
-          single_module: @single_module || @cross_compile || !@emit_targets.none?
+          single_module: @single_module || use_single_obj_cross || !@emit_targets.none?
       end
 
       output_dir = CacheDir.instance.directory_for(sources)
 
-      bc_flags_changed = bc_flags_changed? output_dir
+      bc_flags_changed = bc_flags_changed?(program, output_dir)
       target_triple = target_machine.triple
 
       units = llvm_modules.map do |type_name, info|
@@ -386,19 +393,20 @@ module Crystal
         init_llvm_legacy_pass_manager unless optimization_mode.o0?
       {% end %}
 
-      if @cross_compile
+      if use_single_obj_cross
         cross_compile program, units, output_filename
       else
+        is_host_target = (@codegen_target == Config.host_target)
         units = with_file_lock(output_dir) do
           codegen program, units, output_filename, output_dir
         end
 
         {% if flag?(:darwin) %}
-          run_dsymutil(output_filename) unless debug.none?
+          run_dsymutil(output_filename) if is_host_target && !debug.none?
         {% end %}
 
         {% if flag?(:msvc) %}
-          copy_dlls(program, output_filename) unless static?
+          copy_dlls(program, output_filename) if is_host_target && !static?
         {% end %}
       end
 
@@ -431,7 +439,9 @@ module Crystal
       program.each_dll_path do |path, found|
         if found
           dest = File.join(output_directory, File.basename(path))
-          File.copy(path, dest) unless File.exists?(dest)
+          if !File.exists?(dest) || File.size(path) != File.size(dest)
+            File.copy(path, dest)
+          end
         else
           not_found ||= [] of String
           not_found << path
@@ -578,6 +588,11 @@ module Crystal
         link_flags += " -Wl,--stack,0x800000"
         link_flags = use_modern_linker(link_flags)
         gnu_windows_linker_command(DEFAULT_LINKER, program, object_names, output_filename, output_dir, link_flags, expand)
+      elsif codegen_target.android?
+        link_flags = @link_flags || ""
+        link_flags += " -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" unless link_flags.includes?("max-page-size")
+        link_flags += " -Wl,--eh-frame-hdr" unless link_flags.includes?("eh-frame-hdr")
+        {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       else
         link_flags = @link_flags || ""
         link_flags += " -rdynamic"

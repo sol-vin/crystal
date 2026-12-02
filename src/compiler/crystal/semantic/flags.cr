@@ -100,7 +100,13 @@ class Crystal::Program
 
     flags.add "dragonfly" if target.dragonfly?
     flags.add "solaris" if target.solaris?
-    flags.add "android" if target.android?
+    if target.android?
+      flags.add "android"
+      flags.add "linux"
+      if api_ver = target.android_api_level
+        flags.add "android_api_#{api_ver}"
+      end
+    end
 
     flags.add "bsd" if target.bsd?
 

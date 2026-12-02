@@ -60,6 +60,23 @@ describe Crystal::Codegen::Target do
     Target.new("x86_64-unknown-freebsd8.0").freebsd_version.should eq(8)
     Target.new("x86_64-unknown-freebsd11.0").freebsd_version.should eq(11)
   end
+
+  it "parses Android triples and API levels" do
+    t_arm = Target.new("aarch64-linux-android29")
+    t_arm.android?.should be_true
+    t_arm.linux?.should be_true
+    t_arm.unix?.should be_true
+    t_arm.android_api_level.should eq(29)
+
+    t_x64_short = Target.new("x86_64-unknown-android34")
+    t_x64_short.android?.should be_true
+    t_x64_short.unix?.should be_true
+    t_x64_short.android_api_level.should eq(34)
+
+    t_unversioned = Target.new("aarch64-linux-android")
+    t_unversioned.android?.should be_true
+    t_unversioned.android_api_level.should be_nil
+  end
 end
 
 module Crystal

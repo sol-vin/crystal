@@ -37,10 +37,16 @@ lib LibC
   alias Double = Float64
 
   {% if flag?(:android) %}
-    {% default_api_version = 31 %}
+    {% default_api_version = 29 %}
     {% min_supported_version = 24 %}
+    {% triple_api_version = nil %}
+    {% for ver in 24..40 %}
+      {% if flag?("android_api_#{ver}") %}
+        {% triple_api_version = ver %}
+      {% end %}
+    {% end %}
     {% api_version_var = env("ANDROID_PLATFORM") || env("ANDROID_NATIVE_API_LEVEL") %}
-    {% api_version = api_version_var ? api_version_var.gsub(/^android-/, "").to_i : default_api_version %}
+    {% api_version = triple_api_version || (api_version_var ? api_version_var.gsub(/^android-/, "").to_i : default_api_version) %}
     {% raise "TODO: Support Android API level below #{min_supported_version}" unless api_version >= min_supported_version %}
     ANDROID_API = {{ api_version }}
   {% end %}

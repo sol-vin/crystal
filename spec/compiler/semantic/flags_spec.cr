@@ -28,4 +28,19 @@ describe "Program#flags" do
     program.codegen_target = Crystal::Codegen::Target.new("x86_64-unknown-linux-gnu")
     program.has_flag?("without_mt").should be_false
   end
+
+  it "sets android, linux, unix, and android_api_<N> flags on Android targets" do
+    program = Crystal::Program.new
+    program.codegen_target = Crystal::Codegen::Target.new("aarch64-linux-android29")
+    program.has_flag?("android").should be_true
+    program.has_flag?("linux").should be_true
+    program.has_flag?("unix").should be_true
+    program.has_flag?("android_api_29").should be_true
+
+    program_short = Crystal::Program.new
+    program_short.codegen_target = Crystal::Codegen::Target.new("x86_64-unknown-android")
+    program_short.has_flag?("android").should be_true
+    program_short.has_flag?("linux").should be_true
+    program_short.has_flag?("unix").should be_true
+  end
 end

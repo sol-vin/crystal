@@ -153,6 +153,17 @@ class Crystal::Codegen::Target
     environment_parts.any? &.starts_with?("android")
   end
 
+  def android_api_level : Int32?
+    environment_parts.each do |part|
+      if part.starts_with?("android") && part.size > 7
+        if ver = part[7..].to_i?
+          return ver
+        end
+      end
+    end
+    nil
+  end
+
   def linux?
     @environment.starts_with?("linux")
   end
@@ -174,7 +185,7 @@ class Crystal::Codegen::Target
   end
 
   def unix?
-    macos? || bsd? || linux? || wasi? || emscripten? || solaris?
+    macos? || bsd? || linux? || android? || wasi? || emscripten? || solaris?
   end
 
   def gnu?

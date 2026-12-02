@@ -842,7 +842,7 @@ module Crystal
       if location && (type = node.type?)
         proc_name = true
         filename = location.filename.as(String)
-        fun_literal_name = Crystal.safe_mangling(@program, "~proc#{type}@#{Crystal.relative_filename(filename)}:#{location.line_number}")
+        fun_literal_name = Crystal.safe_mangling(@program, "~proc#{type}~#{Crystal.relative_filename(filename)}:#{location.line_number}")
       else
         proc_name = false
         fun_literal_name = "~fun_literal"
@@ -2760,6 +2760,10 @@ module Crystal
           end
         end
       end
+    elsif name.includes?('@')
+      # In ELF, `@` separates a symbol name from its version (`symbol@VERSION`),
+      # causing `ld.lld -shared` to fail with `has undefined version` on multi-module DSOs.
+      name.gsub('@', '~')
     else
       name
     end

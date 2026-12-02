@@ -12,8 +12,10 @@ module Crystal::System::Signal
 
   alias Handler = ::Signal ->
 
-  @@pipe : {IO::FileDescriptor, IO::FileDescriptor} = begin
-    IO.pipe(read_blocking: false, write_blocking: true).tap do |reader, writer|
+  @@pipe : {IO::FileDescriptor, IO::FileDescriptor}? = nil
+
+  private def self.ensure_pipe! : {IO::FileDescriptor, IO::FileDescriptor}
+    @@pipe ||= IO.pipe(read_blocking: false, write_blocking: true).tap do |_reader, writer|
       # This avoids accidentally closing the pipe from the interpreter.
       # See https://github.com/crystal-lang/crystal/issues/16040 for details.
       writer.close_on_finalize = false
@@ -27,6 +29,7 @@ module Crystal::System::Signal
 
   def self.trap(signal, handler) : Nil
     @@mutex.synchronize do
+      ensure_pipe!
       unless @@handlers[signal]?
         @@sigset << signal
         {% if flag?(:interpreted) && Crystal::Interpreter.class.has_method?(:signal) %}
@@ -138,22 +141,22 @@ module Crystal::System::Signal
     end
   ensure
     {% if flag?(:without_mt) %}
-      @@pipe.each(&.file_descriptor_close)
+      @@pipe.try(&.each(&.file_descriptor_close))
     {% end %}
   end
 
   private def self.reader
-    @@pipe[0]
+    ensure_pipe![0]
   end
 
   private def self.writer
-    @@pipe[1]
+    @@pipe.not_nil![1]
   end
 
   {% unless flag?(:interpreted) %}
     # :nodoc:
     def self.writer=(writer : IO::FileDescriptor)
-      @@pipe = {@@pipe[0], writer}
+      @@pipe = {ensure_pipe![0], writer}
       writer
     end
   {% end %}
@@ -205,6 +208,7 @@ module Crystal::System::Signal
 
   def self.setup_default_handlers : Nil
     return if @@setup_default_handlers.swap(true, :relaxed)
+    ensure_pipe!
     @@sigset.clear
     start_loop
 
@@ -212,7 +216,7 @@ module Crystal::System::Signal
       # replace the interpreter's writer pipe with the interpreted, so signals
       # will be received by the interpreter, but handled by the interpreted
       # signal loop
-      Crystal::Interpreter.signal_descriptor(@@pipe[1].fd)
+      Crystal::Interpreter.signal_descriptor(ensure_pipe![1].fd)
     {% else %}
       ::Signal::PIPE.ignore
     {% end %}

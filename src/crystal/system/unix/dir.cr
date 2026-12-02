@@ -83,9 +83,42 @@ module Crystal::System::Dir
     path
   end
 
+  {% if flag?(:android) %}
+    # Resolves the Android app's private package name from `/proc/self/cmdline`
+    # (stripping `:process_suffix` such as `:GodotGame`) without requiring JNI.
+    def self.android_package_name : String?
+      fd = LibC.open("/proc/self/cmdline", LibC::O_RDONLY | LibC::O_CLOEXEC, 0)
+      return nil if fd < 0
+      buf = uninitialized UInt8[256]
+      n = LibC.read(fd, buf.to_unsafe.as(Void*), buf.size - 1)
+      LibC.close(fd)
+      return nil if n <= 0
+
+      slice = buf.to_slice[0, n]
+      nul_idx = slice.index(0_u8) || n.to_i
+      return nil if nul_idx <= 0
+      raw = String.new(slice[0, nul_idx])
+      pkg = raw.split(':', 2).first
+      return nil if pkg.empty? || pkg.includes?('/') || !pkg.includes?('.')
+      pkg
+    end
+  {% end %}
+
   def self.tempdir
-    tmpdir = ENV["TMPDIR"]? || "/tmp"
-    tmpdir.rchop(::File::SEPARATOR)
+    if tmpdir = ENV["TMPDIR"]?.presence || ENV["TMP"]?.presence
+      return tmpdir.rchop(::File::SEPARATOR)
+    end
+
+    {% if flag?(:android) %}
+      if pkg = android_package_name
+        {"/data/user/0/#{pkg}/cache", "/data/data/#{pkg}/cache"}.each do |cand|
+          return cand if LibC.access(cand, LibC::W_OK) == 0
+        end
+      end
+      return "/data/local/tmp" if LibC.access("/data/local/tmp", LibC::W_OK) == 0
+    {% end %}
+
+    "/tmp"
   end
 
   def self.create(path : String, mode : Int32) : Nil

@@ -17,8 +17,8 @@ struct LLVM::BasicBlockCollection
     context = LLVM::Context.new(LibLLVM.get_module_context(mod), dispose_on_finalize: false)
 
     builder =
-      {% if LibLLVM::IS_LT_240 %}
-        Builder.new(LibLLVM.create_builder_in_context(context), context)
+      {% if LibLLVM::IS_LT_240 || (flag?(:win32) && !flag?(:static)) %}
+        Builder.new(LibLLVM.create_builder_in_context(context), LLVM::Module.new(mod, context, dispose_on_finalize: false))
       {% else %}
         Builder.new(LibLLVM.create_builder_for_module(mod), LLVM::Module.new(mod, context, dispose_on_finalize: false))
       {% end %}
