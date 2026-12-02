@@ -151,5 +151,27 @@ module Crystal
       linker, _, _ = compiler.linker_command(program, ["app.wasm"], "app", nil)
       linker.should eq("wasm-component-ld")
     end
+
+    it "injects 16KB page alignment and --eh-frame-hdr linker flags for Android targets" do
+      compiler = Compiler.new
+      compiler.cross_compile = true
+      compiler.link_flags = "-shared"
+
+      program = Program.new
+      program.codegen_target = Codegen::Target.new("aarch64-linux-android29")
+      _, cmd, _ = compiler.linker_command(program, ["game.o"], "libgame.so", nil)
+      cmd.should contain("-Wl,-z,max-page-size=16384")
+      cmd.should contain("-Wl,-z,common-page-size=16384")
+      cmd.should contain("-Wl,--eh-frame-hdr")
+    end
+
+    it "eliminates @ from Crystal.safe_mangling on ELF/Android targets to avoid ld.lld -shared symbol-version errors" do
+      program = Program.new
+      program.codegen_target = Codegen::Target.new("aarch64-linux-android29")
+
+      mangled = Crystal.safe_mangling(program, "~procProc(Int32, Bool)~C:/Users/dev@studio/src/main.cr:42")
+      mangled.should_not contain("@")
+      mangled.should eq("~procProc(Int32, Bool)~C:/Users/dev~studio/src/main.cr:42")
+    end
   end
 end
