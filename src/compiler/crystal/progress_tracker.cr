@@ -45,6 +45,7 @@ module Crystal
       return unless @progress
       print " " * (STAGE_PADDING + 5)
       print "\r"
+      STDOUT.flush
     end
 
     def print_stats(time_taken = nil)
@@ -69,6 +70,7 @@ module Crystal
 
       stage_name = @current_stage_name.try(&.ljust(STAGE_PADDING))
       print "[#{@current_stage}/#{STAGES}]#{progress} #{stage_name}\r"
+      STDOUT.flush
     end
 
     def stage_progress=(@stage_progress)
