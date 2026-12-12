@@ -105,11 +105,14 @@ module Crystal::System::Dir
   {% end %}
 
   def self.tempdir
-    if tmpdir = ENV["TMPDIR"]?.presence || ENV["TMP"]?.presence
+    if tmpdir = ENV["TMPDIR"]?.presence
       return tmpdir.rchop(::File::SEPARATOR)
     end
 
     {% if flag?(:android) %}
+      if tmpdir = ENV["TMP"]?.presence
+        return tmpdir.rchop(::File::SEPARATOR)
+      end
       if pkg = android_package_name
         {"/data/user/0/#{pkg}/cache", "/data/data/#{pkg}/cache"}.each do |cand|
           return cand if LibC.access(cand, LibC::W_OK) == 0
