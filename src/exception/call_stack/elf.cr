@@ -94,4 +94,12 @@ struct Exception::CallStack
   protected def self.decode_address(ip)
     ip.address &- @@base_address &- 1
   end
+
+  {% unless flag?(:wasm32) %}
+    protected def self.dladdr(ip, &)
+      if LibC.dladdr(ip, out info) != 0
+        yield info.dli_fname, info.dli_sname, info.dli_saddr
+      end
+    end
+  {% end %}
 end
