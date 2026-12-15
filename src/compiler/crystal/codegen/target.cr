@@ -97,6 +97,8 @@ class Crystal::Codegen::Target
       "android"
     when .wasi?
       "wasi"
+    when .emscripten?
+      "emscripten"
     else
       environment
     end
@@ -104,17 +106,18 @@ class Crystal::Codegen::Target
 
   def executable_extension
     case
-    when windows? then ".exe"
-    when avr?     then ".elf"
-    else               ""
+    when windows?    then ".exe"
+    when avr?        then ".elf"
+    when emscripten? then ".js"
+    else                  ""
     end
   end
 
   def object_extension
     case
-    when windows? then ".obj"
-    when wasm?    then ".wasm"
-    else               ".o"
+    when windows?              then ".obj"
+    when wasm? && !emscripten? then ".wasm"
+    else                            ".o"
     end
   end
 
@@ -162,12 +165,16 @@ class Crystal::Codegen::Target
     @environment.starts_with?("wasi")
   end
 
+  def emscripten?
+    @environment.starts_with?("emscripten")
+  end
+
   def bsd?
     freebsd? || netbsd? || openbsd? || dragonfly?
   end
 
   def unix?
-    macos? || bsd? || linux? || wasi? || solaris?
+    macos? || bsd? || linux? || wasi? || emscripten? || solaris?
   end
 
   def gnu?
@@ -175,7 +182,7 @@ class Crystal::Codegen::Target
   end
 
   def musl?
-    environment_parts.any? &.in?("musl", "musleabi", "musleabihf")
+    environment_parts.any?(&.in?("musl", "musleabi", "musleabihf")) || emscripten?
   end
 
   def windows?
