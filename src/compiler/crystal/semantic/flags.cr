@@ -108,7 +108,10 @@ class Crystal::Program
       flags.add cpu
     end
 
-    flags.add "wasm" if target.wasm?
+    if target.wasm?
+      flags.add "wasm"
+      flags.add "without_mt" unless @user_flags.includes?("execution_context")
+    end
     flags.add "wasi" if target.wasi?
 
     flags
