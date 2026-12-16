@@ -216,7 +216,7 @@ module GC
   end
 end
 
-{% if flag?(:gc_none) || flag?(:wasm32) %}
+{% if flag?(:gc_none) || (flag?(:wasm32) && !(flag?(:emscripten) && flag?(:without_mt)) && !flag?(:gc_boehm)) %}
   require "gc/none"
 {% else %}
   require "gc/boehm"

@@ -33,11 +33,15 @@ describe "GC" do
     typeof(GC.stats).should eq(GC::Stats)
   end
 
-  pending_wasm32 "raises if calling enable when not disabled" do
-    expect_raises(Exception, "GC is not disabled") do
-      GC.enable
+  {% if flag?(:wasm32) && (!flag?(:emscripten) || flag?(:gc_none) || !flag?(:without_mt)) %}
+    pending "raises if calling enable when not disabled [wasm32]"
+  {% else %}
+    it "raises if calling enable when not disabled" do
+      expect_raises(Exception, "GC is not disabled") do
+        GC.enable
+      end
     end
-  end
+  {% end %}
 
   it ".stats" do
     GC.stats.should be_a(GC::Stats)

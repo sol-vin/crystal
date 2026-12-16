@@ -16,7 +16,7 @@ require "crystal/tracing"
 #
 # OTHERS: On other systems, we add the linker annotation here to make sure libpthread is loaded
 # before libgc which looks up symbols from libpthread.
-{% unless flag?(:win32) || flag?(:musl) || flag?(:darwin) || flag?(:android) || (flag?(:interpreted) && flag?(:gnu)) %}
+{% unless flag?(:win32) || flag?(:musl) || flag?(:darwin) || flag?(:android) || flag?(:wasm) || (flag?(:interpreted) && flag?(:gnu)) %}
   @[Link("pthread")]
 {% end %}
 
@@ -31,6 +31,10 @@ require "crystal/tracing"
   # with the interpreter process, so we must link libgc.
 {% elsif flag?(:freebsd) || flag?(:dragonfly) %}
   @[Link("gc-threaded", pkg_config: "bdw-gc-threaded")]
+{% elsif flag?(:wasm) %}
+  # On WebAssembly targets, host pkg-config flags must not leak into
+  # cross-compiled linker invocations.
+  @[Link("gc")]
 {% else %}
   @[Link("gc", pkg_config: "bdw-gc")]
 {% end %}
@@ -44,7 +48,9 @@ require "crystal/tracing"
   @[Link(dll: "gc.dll")]
 {% end %}
 lib LibGC
-  {% unless flag?(:win32) %}
+  {% if flag?(:wasm) %}
+    VERSION = "8.2.0"
+  {% elsif !flag?(:win32) %}
     {% pkg_config_name = ((ann = LibGC.annotations(Link).find(&.["pkg_config"])) && ann["pkg_config"]) || ((ann = LibGC.annotations(Link).find(&.[0])) && ann[0]) %}
     # this has to be wrapped in `sh -c` since on a Windows host the compiler
     # passes the command string to `LibC.CreateProcessW`
@@ -173,13 +179,20 @@ lib LibGC
   fun set_warn_proc = GC_set_warn_proc(WarnProc)
   $warn_proc = GC_current_warn_proc : WarnProc
 
-  fun stop_world_external = GC_stop_world_external
-  fun start_world_external = GC_start_world_external
-  fun get_suspend_signal = GC_get_suspend_signal : Int
-  fun get_thr_restart_signal = GC_get_thr_restart_signal : Int
+  {% unless flag?(:wasm32) %}
+    fun stop_world_external = GC_stop_world_external
+    fun start_world_external = GC_start_world_external
+    fun get_suspend_signal = GC_get_suspend_signal : Int
+    fun get_thr_restart_signal = GC_get_thr_restart_signal : Int
+  {% end %}
 
   alias FnType = Void* -> Void*
   fun do_blocking = GC_do_blocking(FnType, Void*) : Void*
+
+  {% if flag?(:wasm32) && !flag?(:wasm_side_module) %}
+    $__global_base : UInt8
+    $__data_end : UInt8
+  {% end %}
 end
 
 module GC
@@ -222,13 +235,21 @@ module GC
       LibGC.set_handle_fork(1)
     {% end %}
     LibGC.init
+    {% if flag?(:wasm32) && !flag?(:wasm_side_module) %}
+      # bdwgc defines DATASTART == DATAEND on Emscripten, so register wasm-ld's
+      # static data and BSS segment explicitly for class/global variable roots.
+      # Dynamically linked side modules (-sSIDE_MODULE) relocate static data via
+      # __memory_base and must register their loaded DSO range via LibGC.add_roots.
+      LibGC.add_roots(pointerof(LibGC.__global_base).as(Void*), pointerof(LibGC.__data_end).as(Void*))
+    {% end %}
 
     {% unless flag?(:without_mt) %}
       @@lock = Crystal::RWLock.new
     {% end %}
 
-    LibGC.set_start_callback -> do
+    LibGC.set_start_callback -> : Nil do
       GC.lock_write
+      nil
     end
 
     # pushes the stack of pending fibers when the GC wants to collect memory:
@@ -259,13 +280,14 @@ module GC
 
     # By default the GC warns on big allocations/reallocations. This
     # is of limited use and pollutes program output with warnings.
-    LibGC.set_warn_proc ->(msg, v) do
+    LibGC.set_warn_proc ->(msg : LibC::Char*, v : LibGC::Word) : Nil do
       start = "GC Warning: Repeated allocation of very large block"
       # This implements `String#starts_with?` without allocating a `String` (#11728)
       format_string = Slice.new(msg, Math.min(LibC.strlen(msg), start.bytesize))
       unless format_string == start.to_slice
         Crystal::System.print_error msg, v
       end
+      nil
     end
   end
 
@@ -355,7 +377,7 @@ module GC
 
   private def self.add_finalizer_impl(object : T) forall T
     LibGC.register_finalizer_ignore_self(object.as(Void*),
-      ->(obj, data) { obj.as(T).finalize },
+      ->(obj : Void*, data : Void*) : Nil { obj.as(T).finalize; nil },
       nil, nil, nil)
     nil
   end
@@ -505,28 +527,35 @@ module GC
     LibGC.push_all_eager(stack_top, stack_bottom)
   end
 
+  @@push_other_roots_installed = false
+
   # :nodoc:
   def self.before_collect(&block) : Nil
     @@curr_push_other_roots = block
+    return if @@push_other_roots_installed
+    @@push_other_roots_installed = true
     @@prev_push_other_roots = LibGC.get_push_other_roots
 
-    LibGC.set_push_other_roots -> do
+    LibGC.set_push_other_roots -> : Nil do
       @@curr_push_other_roots.try(&.call)
       @@prev_push_other_roots.try(&.call)
+      nil
     end
   end
 
-  # :nodoc:
-  def self.stop_world : Nil
-    LibGC.stop_world_external
-  end
+  {% unless flag?(:wasm32) %}
+    # :nodoc:
+    def self.stop_world : Nil
+      LibGC.stop_world_external
+    end
 
-  # :nodoc:
-  def self.start_world : Nil
-    LibGC.start_world_external
-  end
+    # :nodoc:
+    def self.start_world : Nil
+      LibGC.start_world_external
+    end
+  {% end %}
 
-  {% if flag?(:unix) %}
+  {% if flag?(:unix) && !flag?(:wasm32) %}
     # :nodoc:
     def self.sig_suspend : Signal
       Signal.new(LibGC.get_suspend_signal)
