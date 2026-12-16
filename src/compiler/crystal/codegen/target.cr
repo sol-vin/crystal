@@ -256,7 +256,7 @@ class Crystal::Codegen::Target
       LLVM.init_webassembly
 
       {% unless LibLLVM::IS_LT_240 %}
-        disable_legacy_wasm_eh
+        disable_legacy_wasm_eh unless emscripten?
         features += ",+exception-handling" unless features.includes?("+exception-handling")
         features += ",+multivalue" unless features.includes?("+multivalue")
         features += ",+reference-types" unless features.includes?("+reference-types")

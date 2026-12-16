@@ -141,6 +141,16 @@ jobs:
             -DPCRE2_BUILD_PCRE2GREP=OFF \
             -DPCRE2_BUILD_TESTS=OFF
           cmake --build build --parallel
+          emcmake cmake -B build-mt \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DPCRE2_STATIC_PIC=ON \
+            -DPCRE2_SUPPORT_JIT=OFF \
+            -DPCRE2_BUILD_PCRE2GREP=OFF \
+            -DPCRE2_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-fwasm-exceptions -pthread"
+          cmake --build build-mt --parallel
         env:
           CFLAGS: "-fwasm-exceptions"
 
@@ -153,7 +163,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -Denable_threads=OFF \
-            -DCMAKE_C_FLAGS="-fPIC -fwasm-exceptions"
+            -Denable_emscripten_asyncify=OFF \
+            -DCMAKE_C_FLAGS="-fPIC -fwasm-exceptions -DPLATFORM_GETMEM -DALWAYS_SMALL_CLEAR_STACK"
           cmake --build build --parallel
 
       - name: "Install LLVM 24"
@@ -168,15 +179,28 @@ jobs:
           path: .build/
       - run: chmod +x .build/crystal
 
-      - name: "Build spec/wasm32_std_spec.cr"
+      - name: "Build Emscripten specs"
         run: |
           bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.js --target wasm32-unknown-emscripten --link-flags="-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
           bin/crystal build spec/std/weak_ref_spec.cr -o weak_ref_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/fiber_spec.cr -o fiber_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/concurrent_spec.cr -o concurrent_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/channel_spec.cr -o channel_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
         env:
           CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build:/tmp/bdwgc/build"
+
+      - name: "Build Emscripten multithreaded specs"
+        run: |
+          bin/crystal build spec/std/thread_spec.cr -o thread_spec.js --target wasm32-unknown-emscripten -Dexecution_context -Dgc_none --link-flags="-pthread -sPTHREAD_POOL_SIZE=8 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+        env:
+          CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build-mt"
 
       - name: "Run Emscripten specs"
         run: |
           mkdir -p tmp
           TMPDIR=./tmp node wasm32_std_spec.js
           node weak_ref_spec.js
+          node fiber_spec.js
+          node concurrent_spec.js
+          node channel_spec.js
+          node thread_spec.js

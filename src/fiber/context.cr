@@ -1,3 +1,7 @@
+{% if flag?(:emscripten) %}
+  require "c/emscripten/fiber"
+{% end %}
+
 class Fiber
   # :nodoc:
   #
@@ -6,6 +10,10 @@ class Fiber
   # require to update all the make/swapcontext implementations.
   @[Extern]
   struct Context
+    {% if flag?(:emscripten) %}
+      ASYNCIFY_STACK_SIZE = 64 * 1024
+    {% end %}
+
     property stack_top : Void*
 
     {% if flag?(:interpreted) %}
@@ -24,6 +32,12 @@ class Fiber
       end
     {% else %}
       property resumable : LibC::Long = 0
+    {% end %}
+
+    {% if flag?(:emscripten) %}
+      property em_fiber = LibC::EmscriptenFiber.new
+      property asyncify_buf : Void* = Pointer(Void).null
+      property rewind_entry : LibC::EmArgCallbackFunc = LibC::EmArgCallbackFunc.new(Pointer(Void).null, Pointer(Void).null)
     {% end %}
 
     def initialize(@stack_top = Pointer(Void).null)

@@ -73,8 +73,10 @@ module Crystal
       linker, cmd, _ = compiler.linker_command(program, ["app.o"], "app.js", nil)
       linker.should eq("emcc")
       cmd.should contain("-sSTACK_SIZE=8388608")
+      cmd.should contain("-sWARN_ON_UNDEFINED_SYMBOLS=0")
       cmd.should contain("--profiling-funcs")
-      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers")
+      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers,--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O1")
+      cmd.should_not contain("-sASYNCIFY=1")
 
       compiler_side = Compiler.new
       compiler_side.cross_compile = true
@@ -82,17 +84,45 @@ module Crystal
       _, cmd_side, _ = compiler_side.linker_command(program, ["app.o"], "app.wasm", nil)
       cmd_side.should_not contain("BINARYEN_EXTRA_PASSES")
 
+      compiler_no_asyncify = Compiler.new
+      compiler_no_asyncify.cross_compile = true
+      compiler_no_asyncify.link_flags = "-sASYNCIFY=0"
+      _, cmd_no_asyncify, _ = compiler_no_asyncify.linker_command(program, ["app.o"], "app.js", nil)
+      cmd_no_asyncify.should_not contain("BINARYEN_EXTRA_PASSES")
+
       compiler_no_debug = Compiler.new
       compiler_no_debug.cross_compile = true
       compiler_no_debug.debug = Debug::None
       _, cmd_no_debug, _ = compiler_no_debug.linker_command(program, ["app.o"], "app.js", nil)
-      cmd_no_debug.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers,--strip-debug")
+      cmd_no_debug.should contain("--spill-pointers,--asyncify,")
+      cmd_no_debug.should contain(",-O1,--strip-debug")
+
+      compiler_o3 = Compiler.new
+      compiler_o3.cross_compile = true
+      compiler_o3.link_flags = "-O3 -sALLOW_MEMORY_GROWTH=1"
+      _, cmd_o3, _ = compiler_o3.linker_command(program, ["app.o"], "app.js", nil)
+      cmd_o3.should_not match(/(?:^|\s)-O3(?:\s|$)/)
+      cmd_o3.should contain("--spill-pointers,--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O3")
+      cmd_o3.should contain("-sALLOW_MEMORY_GROWTH=1")
+
+      tmp_dir = File.join(Dir.tempdir, "crystal_wasm_removelist_spec_#{Process.pid}")
+      Dir.mkdir_p(tmp_dir)
+      begin
+        _, cmd_with_dir, _ = compiler_o3.linker_command(program, ["app.o"], "app.js", tmp_dir, expand: true)
+        removelist_path = File.join(tmp_dir, "asyncify_removelist.txt").gsub('\\', '/')
+        cmd_with_dir.should contain("--pass-arg=asyncify-removelist@@#{removelist_path}")
+        File.read(removelist_path).lines.should eq(["__crystal_wasm_fiber_trampoline", "GC_*", "platform_get_mem"])
+      ensure
+        FileUtils.rm_rf(tmp_dir)
+      end
 
       program = Program.new
       program.codegen_target = Codegen::Target.new("wasm32-unknown-emscripten")
       program.flags << "gc_none"
       _, cmd, _ = compiler.linker_command(program, ["app.o"], "app.js", nil)
-      cmd.should_not contain("BINARYEN_EXTRA_PASSES")
+      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,-O1")
+      cmd.should_not contain("--spill-pointers")
+      cmd.should_not contain("GC_*")
 
       program = Program.new
       program.codegen_target = Codegen::Target.new("wasm32-wasip1")

@@ -34,6 +34,6 @@ lib LibC
   fun pthread_mutex_unlock(x0 : PthreadMutexT*) : Int
   fun pthread_self : PthreadT
   fun pthread_setcancelstate(Int, Int*) : Int
-  fun pthread_setname_np(PthreadT, Char*) : Int
+  fun emscripten_set_thread_name(x0 : PthreadT, x1 : Char*) : Void
   fun pthread_setspecific(x0 : PthreadKeyT, x1 : Void*) : Int
 end
