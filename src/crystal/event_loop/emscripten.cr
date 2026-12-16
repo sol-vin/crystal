@@ -9,6 +9,7 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
     enum Type
       Sleep
       SelectTimeout
+      Timeout
       Resume
     end
 
@@ -16,6 +17,7 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
     getter fiber : Fiber
     getter! wake_at : Time::Instant
     getter? timed_out : Bool = false
+    property cancelation_token : Fiber::CancelationToken = Fiber::CancelationToken.unarmed
     property timeout_select_action : Channel::TimeoutAction?
 
     include PointerPairingHeap::Node
@@ -144,6 +146,10 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
         next unless select_action = event.value.timeout_select_action
         next unless select_action.time_expired?
         event.value.wake_at = nil
+      in .timeout?
+        next unless fiber.try_cancel?(event.value.cancelation_token)
+        event.value.timed_out!
+        event.value.wake_at = nil
       in .sleep?, .resume?
         event.value.timed_out!
         event.value.wake_at = nil
@@ -181,6 +187,27 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
     ensure
       delete_timer(pointerof(event)) unless event.timed_out?
     end
+  end
+
+  def timeout(deadline : ::Time::Instant, token : Fiber::CancelationToken) : Bool
+    if !other_live_fibers? && @timers_lock.sync { @timers.empty? }
+      now = Crystal::System::Time.instant
+      System::Thread.sleep(deadline - now) if deadline > now
+      return Fiber.current.try_cancel?(token)
+    end
+
+    # Allocate *event* on the GC heap as it may outlive this stack frame if canceled
+    event = Pointer(Event).malloc
+    event.value = Event.new(:timeout, Fiber.current)
+    event.value.wake_at = deadline
+    event.value.cancelation_token = token
+    add_timer(event)
+    begin
+      Fiber.suspend
+    ensure
+      delete_timer(event) unless event.value.timed_out?
+    end
+    event.value.timed_out?
   end
 
   def create_resume_event(fiber : Fiber) : Crystal::EventLoop::Event
