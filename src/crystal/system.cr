@@ -14,7 +14,7 @@ module Crystal::System
   end
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./system/wasi/hostname"
   require "./system/wasi/cpucount"
 {% elsif flag?(:unix) %}

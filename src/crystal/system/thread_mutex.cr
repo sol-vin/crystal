@@ -17,7 +17,7 @@ class Thread
   end
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasi) || (flag?(:emscripten) && flag?(:without_mt)) %}
   require "./wasi/thread_mutex"
 {% elsif flag?(:unix) %}
   require "./unix/pthread_mutex"

@@ -8,7 +8,7 @@ module Crystal::System::Group
   # def self.from_id?(groupid : String) : ::System::Group?
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/group"
 {% elsif flag?(:unix) %}
   require "./unix/group"

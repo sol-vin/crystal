@@ -1,5 +1,5 @@
 require "c/fcntl"
-{% unless flag?(:wasi) %}
+{% unless flag?(:wasm) %}
   require "termios"
 {% end %}
 {% if flag?(:android) && LibC::ANDROID_API < 28 %}

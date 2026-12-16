@@ -16,7 +16,7 @@ module Crystal::System::User
   # def self.from_id?(id : String) : ::System::User?
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/user"
 {% elsif flag?(:unix) %}
   require "./unix/user"
