@@ -76,7 +76,9 @@ module Crystal::System::Time
   # Android Bionic C-specific locations. These are files rather than directories
   # and use a different format (see `Time::Location.read_android_tzdata`).
   ANDROID_TZDATA_SOURCES = {
+    "/data/misc/zoneinfo/current/tzdata",
     "/apex/com.android.tzdata/etc/tz/tzdata",
+    "/apex/com.android.i18n/etc/tz/tzdata",
     "/system/usr/share/zoneinfo/tzdata",
   }
 
@@ -99,7 +101,7 @@ module Crystal::System::Time
       # `Time::Location.load`, which is already a cached class property, rather
       # than `.load_local`. Bionic itself caches the property like this:
       # https://android.googlesource.com/platform/bionic/+/master/libc/private/CachedProperty.h
-      return nil unless timezone = getprop("persist.sys.timezone")
+      return nil unless timezone = ENV["TZ"]?.presence || getprop("persist.sys.timezone")
       return nil unless path = ::Time::Location.find_android_tzdata_file(android_tzdata_sources)
 
       ::File.open(path) do |file|
@@ -112,6 +114,7 @@ module Crystal::System::Time
     private def self.getprop(key : String) : String?
       {% if LibC.has_method?("__system_property_read_callback") %}
         pi = LibC.__system_property_find(key)
+        return nil if pi.null?
         value = ""
         LibC.__system_property_read_callback(pi, ->(data, _name, value, _serial) do
           data.as(String*).value = String.new(value)

@@ -101,7 +101,7 @@ jobs:
 
       - name: "Build spec/wasm32_std_spec.cr"
         run: |
-          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.wasm --target ${{ matrix.target }} --link-flags="-z stack-size=8388608" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib -Dwithout_mt
+          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.wasm --target ${{ matrix.target }} --link-flags="-z stack-size=8388608" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
         env:
           CRYSTAL_LIBRARY_PATH: "${{ steps.wasi-sdk.outputs.sysroot-path }}/lib/${{ matrix.target }}:/tmp/pcre2/build"
 
@@ -109,3 +109,98 @@ jobs:
         run: |
           mkdir -p tmp
           wasmtime run -S inherit-network=y -S allow-ip-name-lookup=y --dir . --env TMPDIR=./tmp wasm32_std_spec.wasm
+
+  test-emscripten:
+    needs:
+      - build-compiler
+    runs-on: ubuntu-26.04
+    steps:
+      - name: "Download Crystal source"
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: "Install Emscripten SDK"
+        run: |
+          git clone --branch 6.0.12 --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+          /tmp/emsdk/emsdk install 6.0.12
+          /tmp/emsdk/emsdk activate 6.0.12
+          echo "/tmp/emsdk:/tmp/emsdk/upstream/emscripten:$(dirname /tmp/emsdk/node/*/bin/node)" >> "$GITHUB_PATH"
+
+      - name: "Build PCRE2"
+        run: |
+          mkdir -p /tmp/pcre2
+          curl -sL "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.gz" | tar -C /tmp/pcre2 -xzf - --strip-components=1
+          cd /tmp/pcre2
+          emcmake cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DPCRE2_STATIC_PIC=ON \
+            -DPCRE2_SUPPORT_JIT=OFF \
+            -DPCRE2_BUILD_PCRE2GREP=OFF \
+            -DPCRE2_BUILD_TESTS=OFF
+          cmake --build build --parallel
+          emcmake cmake -B build-mt \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DPCRE2_STATIC_PIC=ON \
+            -DPCRE2_SUPPORT_JIT=OFF \
+            -DPCRE2_BUILD_PCRE2GREP=OFF \
+            -DPCRE2_BUILD_TESTS=OFF \
+            -DCMAKE_C_FLAGS="-fwasm-exceptions -pthread"
+          cmake --build build-mt --parallel
+        env:
+          CFLAGS: "-fwasm-exceptions"
+
+      - name: "Build Boehm GC"
+        run: |
+          mkdir -p /tmp/bdwgc
+          curl -sL "https://github.com/ivmai/bdwgc/releases/download/v8.2.8/gc-8.2.8.tar.gz" | tar -C /tmp/bdwgc -xzf - --strip-components=1
+          cd /tmp/bdwgc
+          emcmake cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -Denable_threads=OFF \
+            -Denable_emscripten_asyncify=OFF \
+            -DCMAKE_C_FLAGS="-fPIC -fwasm-exceptions -DPLATFORM_GETMEM -DALWAYS_SMALL_CLEAR_STACK"
+          cmake --build build --parallel
+
+      - name: "Install LLVM 24"
+        run: |
+          curl -sL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+          sudo apt-add-repository -y deb http://apt.llvm.org/resolute/ llvm-toolchain-resolute main
+          sudo apt-get install -qy llvm-24-dev
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: compiler
+          path: .build/
+      - run: chmod +x .build/crystal
+
+      - name: "Build Emscripten specs"
+        run: |
+          bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.js --target wasm32-unknown-emscripten --link-flags="-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/weak_ref_spec.cr -o weak_ref_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/fiber_spec.cr -o fiber_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/concurrent_spec.cr -o concurrent_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/channel_spec.cr -o channel_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+        env:
+          CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build:/tmp/bdwgc/build"
+
+      - name: "Build Emscripten multithreaded specs"
+        run: |
+          bin/crystal build spec/std/thread_spec.cr -o thread_spec.js --target wasm32-unknown-emscripten -Dexecution_context -Dgc_none --link-flags="-pthread -sPTHREAD_POOL_SIZE=8 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+        env:
+          CRYSTAL_LIBRARY_PATH: "/tmp/pcre2/build-mt"
+
+      - name: "Run Emscripten specs"
+        run: |
+          mkdir -p tmp
+          TMPDIR=./tmp node wasm32_std_spec.js
+          node weak_ref_spec.js
+          node fiber_spec.js
+          node concurrent_spec.js
+          node channel_spec.js
+          node thread_spec.js

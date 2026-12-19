@@ -53,7 +53,7 @@ module Crystal::System::FileDescriptor
   end
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/file_descriptor"
 {% elsif flag?(:unix) %}
   require "./unix/file_descriptor"

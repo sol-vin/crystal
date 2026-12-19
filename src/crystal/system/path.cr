@@ -3,7 +3,7 @@ module Crystal::System::Path
   # def self.home : String
 end
 
-{% if flag?(:wasi) %}
+{% if flag?(:wasm) %}
   require "./wasi/path"
 {% elsif flag?(:unix) %}
   require "./unix/path"

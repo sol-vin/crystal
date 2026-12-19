@@ -97,6 +97,8 @@ class Crystal::Codegen::Target
       "android"
     when .wasi?
       "wasi"
+    when .emscripten?
+      "emscripten"
     else
       environment
     end
@@ -104,17 +106,18 @@ class Crystal::Codegen::Target
 
   def executable_extension
     case
-    when windows? then ".exe"
-    when avr?     then ".elf"
-    else               ""
+    when windows?    then ".exe"
+    when avr?        then ".elf"
+    when emscripten? then ".js"
+    else                  ""
     end
   end
 
   def object_extension
     case
-    when windows? then ".obj"
-    when wasm?    then ".wasm"
-    else               ".o"
+    when windows?              then ".obj"
+    when wasm? && !emscripten? then ".wasm"
+    else                            ".o"
     end
   end
 
@@ -150,6 +153,17 @@ class Crystal::Codegen::Target
     environment_parts.any? &.starts_with?("android")
   end
 
+  def android_api_level : Int32?
+    environment_parts.each do |part|
+      if part.starts_with?("android") && part.size > 7
+        if ver = part[7..].to_i?
+          return ver
+        end
+      end
+    end
+    nil
+  end
+
   def linux?
     @environment.starts_with?("linux")
   end
@@ -162,12 +176,16 @@ class Crystal::Codegen::Target
     @environment.starts_with?("wasi")
   end
 
+  def emscripten?
+    @environment.starts_with?("emscripten")
+  end
+
   def bsd?
     freebsd? || netbsd? || openbsd? || dragonfly?
   end
 
   def unix?
-    macos? || bsd? || linux? || wasi? || solaris?
+    macos? || bsd? || linux? || android? || wasi? || emscripten? || solaris?
   end
 
   def gnu?
@@ -175,7 +193,7 @@ class Crystal::Codegen::Target
   end
 
   def musl?
-    environment_parts.any? &.in?("musl", "musleabi", "musleabihf")
+    environment_parts.any?(&.in?("musl", "musleabi", "musleabihf")) || emscripten?
   end
 
   def windows?
@@ -249,7 +267,7 @@ class Crystal::Codegen::Target
       LLVM.init_webassembly
 
       {% unless LibLLVM::IS_LT_240 %}
-        disable_legacy_wasm_eh
+        disable_legacy_wasm_eh unless emscripten?
         features += ",+exception-handling" unless features.includes?("+exception-handling")
         features += ",+multivalue" unless features.includes?("+multivalue")
         features += ",+reference-types" unless features.includes?("+reference-types")

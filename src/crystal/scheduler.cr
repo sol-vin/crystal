@@ -115,7 +115,7 @@ class Crystal::Scheduler
   end
 
   def self.init : Nil
-    {% unless flag?(:interpreted) %}
+    {% unless flag?(:interpreted) || (flag?(:emscripten) && flag?(:without_mt)) %}
       Thread.current.scheduler.spawn_stack_pool_collector
     {% end %}
   end

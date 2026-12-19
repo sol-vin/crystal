@@ -51,6 +51,11 @@ module Crystal
     # Protected by the global cache-lock.
     @owners = {} of String => Fiber
 
+    def reset_for_lapis! : Nil
+      @dir = nil
+      @owners.clear
+    end
+
     def initialize(@dir = nil, *, @rotate : Int32 = CacheDir.default_rotate, @keepalive : Time::Span = CacheDir.default_keepalive)
     end
 
@@ -112,26 +117,36 @@ module Crystal
 
     private def try_lock_impl?(cachedir, *, shared = false)
       file = File.open(File.join(cachedir, COMPILER_LOCK_FILENAME), "a+")
-      begin
-        if shared
-          file.flock_shared(blocking: false)
-        else
-          file.flock_exclusive(blocking: false)
+      {% unless flag?(:wasm32) %}
+        begin
+          if shared
+            file.flock_shared(blocking: false)
+          else
+            file.flock_exclusive(blocking: false)
+          end
+        rescue ex
+          if ex.is_a?(IO::Error)
+            # TODO: we shouldn't have to check the system error to distinguish
+            # "failed to acquire the lock" from other possible errors, or even
+            # need an exception to be raised.
+            {% if flag?(:win32) %}
+              if ex.os_error == WinError::ERROR_LOCK_VIOLATION
+                file.close
+                return
+              end
+            {% else %}
+              if ex.os_error.in?(Errno::EWOULDBLOCK, Errno::EAGAIN)
+                file.close
+                return
+              elsif ex.os_error.in?(Errno::ENOSYS, Errno::EOPNOTSUPP)
+                return file
+              end
+            {% end %}
+          end
+          file.close
+          raise ex
         end
-      rescue ex
-        file.close
-        if ex.is_a?(IO::Error)
-          # TODO: we shouldn't have to check the system error to distinguish
-          # "failed to acquire the lock" from other possible errors, or even
-          # need an exception to be raised.
-          {% if flag?(:win32) %}
-            return if ex.os_error == WinError::ERROR_LOCK_VIOLATION
-          {% else %}
-            return if ex.os_error.in?(Errno::EWOULDBLOCK, Errno::EAGAIN)
-          {% end %}
-        end
-        raise ex
-      end
+      {% end %}
       file
     end
 
@@ -193,9 +208,28 @@ module Crystal
 
     # Locks the global cache lock for the duration of the block.
     private def synchronize(&)
-      File.open(join(CACHE_LOCK_FILENAME), "a+") do |file|
-        file.flock_exclusive { yield }
-      end
+      {% if flag?(:wasm32) %}
+        yield
+      {% else %}
+        File.open(join(CACHE_LOCK_FILENAME), "a+") do |file|
+          locked = false
+          begin
+            file.flock_exclusive
+            locked = true
+          rescue ex : IO::Error
+            {% if !flag?(:win32) %}
+              raise ex unless ex.os_error.in?(Errno::ENOSYS, Errno::EOPNOTSUPP)
+            {% else %}
+              raise ex
+            {% end %}
+          end
+          begin
+            yield
+          ensure
+            file.flock_unlock if locked
+          end
+        end
+      {% end %}
     end
 
     # Returns a filename that has prepended the cache directory.
