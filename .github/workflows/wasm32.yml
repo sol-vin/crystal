@@ -182,8 +182,10 @@ jobs:
       - name: "Build Emscripten specs"
         run: |
           bin/crystal build spec/wasm32_std_spec.cr -o wasm32_std_spec.js --target wasm32-unknown-emscripten --link-flags="-sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
-          bin/crystal build spec/std/weak_ref_spec.cr -o weak_ref_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/gc_spec.cr -o gc_spec_release.js --release --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/weak_ref_spec.cr -o weak_ref_spec.js --release --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
           bin/crystal build spec/std/fiber_spec.cr -o fiber_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
+          bin/crystal build spec/std/fiber_spec.cr -o fiber_spec_release.js --release --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
           bin/crystal build spec/std/concurrent_spec.cr -o concurrent_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
           bin/crystal build spec/std/channel_spec.cr -o channel_spec.js --target wasm32-unknown-emscripten --link-flags="-sALLOW_MEMORY_GROWTH=1" -Dwithout_iconv -Dwithout_openssl -Dwithout_zlib
         env:
@@ -199,8 +201,10 @@ jobs:
         run: |
           mkdir -p tmp
           TMPDIR=./tmp node wasm32_std_spec.js
+          node gc_spec_release.js
           node weak_ref_spec.js
           node fiber_spec.js
+          node fiber_spec_release.js
           node concurrent_spec.js
           node channel_spec.js
           node thread_spec.js
