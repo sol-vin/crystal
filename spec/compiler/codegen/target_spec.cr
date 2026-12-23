@@ -74,7 +74,7 @@ module Crystal
       linker.should eq("emcc")
       cmd.should contain("-sSTACK_SIZE=8388608")
       cmd.should contain("--profiling-funcs")
-      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers")
+      cmd.should_not contain("--spill-pointers")
 
       compiler_side = Compiler.new
       compiler_side.cross_compile = true
@@ -86,7 +86,7 @@ module Crystal
       compiler_no_debug.cross_compile = true
       compiler_no_debug.debug = Debug::None
       _, cmd_no_debug, _ = compiler_no_debug.linker_command(program, ["app.o"], "app.js", nil)
-      cmd_no_debug.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers,--strip-debug")
+      cmd_no_debug.should contain("-sBINARYEN_EXTRA_PASSES=--strip-debug")
 
       program = Program.new
       program.codegen_target = Codegen::Target.new("wasm32-unknown-emscripten")

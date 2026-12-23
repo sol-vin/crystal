@@ -2,6 +2,7 @@ require "option_parser"
 require "file_utils"
 require "colorize"
 require "crystal/digest/md5"
+require "./wasm_gc"
 {% if flag?(:msvc) %}
   require "./loader"
 {% end %}
@@ -340,9 +341,12 @@ module Crystal
       exit 1
     end
 
-    private def bc_flags_changed?(output_dir)
+    private def bc_flags_changed?(program, output_dir)
       bc_flags_changed = true
       current_bc_flags = "#{@codegen_target}|#{@mcpu}|#{@mattr}|#{@link_flags}|#{@mcmodel}"
+      if wasm_boehm_gc?(program)
+        current_bc_flags += "|wasm-gc-roots-v3"
+      end
       bc_flags_filename = "#{output_dir}/bc_flags#{optimization_mode.suffix}"
       if File.file?(bc_flags_filename)
         previous_bc_flags = File.read(bc_flags_filename).strip
@@ -359,13 +363,18 @@ module Crystal
       end
 
       compiled_units = CacheDir.instance.lock(sources.first.filename) do |output_dir|
-        bc_flags_changed = bc_flags_changed? output_dir
+        bc_flags_changed = bc_flags_changed?(program, output_dir)
         target_triple = target_machine.triple
+        pointer_carrier_structs = if wasm_boehm_gc?(program)
+                                    names = Set(String).new
+                                    llvm_modules.each_value { |info| info.typer.pointer_carrier_struct_names(names) }
+                                    names
+                                  end
 
         units = llvm_modules.map do |type_name, info|
           llvm_mod = info.mod
           llvm_mod.target = target_triple
-          CompilationUnit.new(self, program, type_name, llvm_mod, output_dir, bc_flags_changed)
+          CompilationUnit.new(self, program, type_name, llvm_mod, output_dir, bc_flags_changed, pointer_carrier_structs)
         end
 
         if @cross_compile
@@ -424,6 +433,7 @@ module Crystal
 
       @progress_tracker.stage("Codegen (bc+obj)") do
         optimize llvm_mod, target_machine unless @optimization_mode.o0?
+        prepare_codegen(program, llvm_mod, unit.pointer_carrier_structs)
         unit.emit(@emit_targets | EmitTarget::OBJ, emit_base_filename, output_filename, from_cache: false)
       end
 
@@ -487,11 +497,9 @@ module Crystal
       elsif codegen_target.emscripten?
         link_flags = @link_flags || ""
         link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
-        if !program.has_flag?("gc_none") && (program.has_flag?("without_mt") || program.has_flag?("gc_boehm"))
-          unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE")
-            passes = debug.none? ? "--spill-pointers,--strip-debug" : "--spill-pointers"
-            link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes}"
-          end
+        unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE")
+          link_flags += " --profiling-funcs"
+          link_flags += " -sBINARYEN_EXTRA_PASSES=--strip-debug" if debug.none?
         end
         {% unless LibLLVM::IS_LT_240 %}
           link_flags += " -fwasm-exceptions" unless link_flags.includes?("wasm-exceptions")
@@ -759,6 +767,19 @@ module Crystal
       end
     end
 
+    protected def wasm_boehm_gc?(program : Program) : Bool
+      program.codegen_target.wasm? &&
+        !program.has_flag?("gc_none") &&
+        (program.has_flag?("gc_boehm") || (program.codegen_target.emscripten? && program.has_flag?("without_mt")))
+    end
+
+    protected def prepare_codegen(program : Program, llvm_mod : LLVM::Module, pointer_carrier_structs : Set(String)? = nil) : Nil
+      if wasm_boehm_gc?(program)
+        WasmGC.run(llvm_mod, pointer_carrier_structs)
+        llvm_mod.verify
+      end
+    end
+
     private def run_linker(linker_name, command, args)
       print_command(command, args) if verbose?
 
@@ -810,17 +831,20 @@ module Crystal
     # An LLVM::Module with information to compile it.
     class CompilationUnit
       getter compiler
+      getter program
       getter name
       getter original_name
       getter llvm_mod
+      getter pointer_carrier_structs : Set(String)?
       property? reused_previous_compilation = false
       getter object_extension : String
       @memory_buffer : LLVM::MemoryBuffer?
       @object_name : String?
       @bc_name : String?
 
-      def initialize(@compiler : Compiler, program : Program, @name : String,
-                     @llvm_mod : LLVM::Module, @output_dir : String, @bc_flags_changed : Bool)
+      def initialize(@compiler : Compiler, @program : Program, @name : String,
+                     @llvm_mod : LLVM::Module, @output_dir : String, @bc_flags_changed : Bool,
+                     @pointer_carrier_structs : Set(String)? = nil)
         @name = "_main" if @name == ""
         @original_name = @name
         @name = String.build do |str|
@@ -921,6 +945,7 @@ module Crystal
         temporary_object_name = self.temporary_object_name
         target_machine = compiler.create_target_machine
         compiler.optimize llvm_mod, target_machine if optimize && !compiler.optimization_mode.o0?
+        compiler.prepare_codegen(program, llvm_mod, pointer_carrier_structs) if optimize
         target_machine.emit_obj_to_file llvm_mod, temporary_object_name
         FileUtils.mv(temporary_object_name, file_name)
       end
