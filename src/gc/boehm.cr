@@ -242,7 +242,7 @@ module GC
 
   # :nodoc:
   def self.init : Nil
-    {% unless flag?(:win32) %}
+    {% unless flag?(:win32) || flag?(:wasm32) %}
       LibGC.set_handle_fork(1)
     {% end %}
     LibGC.init
@@ -451,7 +451,7 @@ module GC
       raise RuntimeError.from_errno("GC_beginthreadex") if ret.zero?
       LibC::HANDLE.new(ret)
     end
-  {% else %}
+  {% elsif !flag?(:wasm32) %}
     # :nodoc:
     def self.pthread_create(thread : LibC::PthreadT*, attr : LibC::PthreadAttrT*, start : Void* -> Void*, arg : Void*)
       LibGC.pthread_create(thread, attr, start, arg)

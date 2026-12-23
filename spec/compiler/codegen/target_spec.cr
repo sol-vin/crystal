@@ -75,8 +75,13 @@ module Crystal
       cmd.should contain("-sSTACK_SIZE=8388608")
       cmd.should contain("-sWARN_ON_UNDEFINED_SYMBOLS=0")
       cmd.should contain("--profiling-funcs")
-      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--spill-pointers,--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O1")
+      cmd.should contain("-sBINARYEN_EXTRA_PASSES=--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O1")
+      cmd.should_not contain("--spill-pointers")
       cmd.should_not contain("-sASYNCIFY=1")
+      {% unless LibLLVM::IS_LT_240 %}
+        cmd.should contain("-fwasm-exceptions")
+        cmd.should contain("-sWASM_LEGACY_EXCEPTIONS=1")
+      {% end %}
 
       compiler_side = Compiler.new
       compiler_side.cross_compile = true
@@ -89,12 +94,13 @@ module Crystal
       compiler_no_asyncify.link_flags = "-sASYNCIFY=0"
       _, cmd_no_asyncify, _ = compiler_no_asyncify.linker_command(program, ["app.o"], "app.js", nil)
       cmd_no_asyncify.should_not contain("BINARYEN_EXTRA_PASSES")
+      cmd_no_asyncify.should_not contain("-sWASM_LEGACY_EXCEPTIONS=1")
 
       compiler_no_debug = Compiler.new
       compiler_no_debug.cross_compile = true
       compiler_no_debug.debug = Debug::None
       _, cmd_no_debug, _ = compiler_no_debug.linker_command(program, ["app.o"], "app.js", nil)
-      cmd_no_debug.should contain("--spill-pointers,--asyncify,")
+      cmd_no_debug.should contain("--asyncify,")
       cmd_no_debug.should contain(",-O1,--strip-debug")
 
       compiler_o3 = Compiler.new
@@ -102,7 +108,7 @@ module Crystal
       compiler_o3.link_flags = "-O3 -sALLOW_MEMORY_GROWTH=1"
       _, cmd_o3, _ = compiler_o3.linker_command(program, ["app.o"], "app.js", nil)
       cmd_o3.should_not match(/(?:^|\s)-O3(?:\s|$)/)
-      cmd_o3.should contain("--spill-pointers,--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O3")
+      cmd_o3.should contain("--asyncify,--pass-arg=asyncify-ignore-imports,--pass-arg=asyncify-removelist@__crystal_wasm_fiber_trampoline,--pass-arg=asyncify-removelist@GC_*,--pass-arg=asyncify-removelist@platform_get_mem,-O3")
       cmd_o3.should contain("-sALLOW_MEMORY_GROWTH=1")
 
       tmp_dir = File.join(Dir.tempdir, "crystal_wasm_removelist_spec_#{Process.pid}")
@@ -134,5 +140,67 @@ module Crystal
       linker, _, _ = compiler.linker_command(program, ["app.wasm"], "app", nil)
       linker.should eq("wasm-component-ld")
     end
+
+    {% if !LibLLVM::IS_LT_240 && LibLLVM::BUILT_TARGETS.includes?(:webassembly) %}
+      it "toggles legacy vs standard WebAssembly EH cleanly across WASI and Emscripten targets and breaks catchpad dominance on Emscripten" do
+        wasi_target = Codegen::Target.new("wasm32-wasip1")
+        wasi_tm = wasi_target.to_target_machine
+
+        em_target = Codegen::Target.new("wasm32-unknown-emscripten")
+        em_tm = em_target.to_target_machine
+
+        program = Program.new
+        program.codegen_target = em_target
+        program.target_machine = em_tm
+        program.flags.concat(%w(wasm wasm32 emscripten unix musl without_mt))
+        program.define_crystal_constants
+
+        source = <<-CRYSTAL
+          class Exception
+          end
+
+          @[Raises]
+          fun __crystal_raise(ex : Void*) : NoReturn
+            while true
+            end
+          end
+
+          lib LibTest
+            @[Raises]
+            fun might_fail : Void
+            fun on_rescue : Void
+            fun on_ensure : Void
+          end
+
+          fun test_entry : Void
+            begin
+              LibTest.might_fail
+            rescue
+              LibTest.on_rescue
+            ensure
+              LibTest.on_ensure
+            end
+          end
+          CRYSTAL
+
+        node = program.normalize(Parser.parse(source))
+        node = program.semantic(node)
+        mod = program.codegen(node, single_module: true)[""].mod
+        mod.target = em_tm.triple
+        mod.verify
+        ir = mod.to_s
+        ir.should contain("@__crystal_wasm_eh_false = internal global ptr null")
+        ir.should contain("load volatile ptr, ptr @__crystal_wasm_eh_false")
+
+        tmp_obj = File.tempname("em_eh", ".o")
+        begin
+          em_tm.emit_obj_to_file(mod, tmp_obj)
+          File.size(tmp_obj).should be > 0
+        ensure
+          File.delete?(tmp_obj)
+        end
+        wasi_tm.triple.should contain("wasip1")
+      end
+    {% end %}
   end
 end

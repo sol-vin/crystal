@@ -230,7 +230,7 @@ class Crystal::Codegen::Target
   end
 
   def to_target_machine(cpu = "", features = "", optimization_mode = Compiler::OptimizationMode::O0,
-                        code_model = LLVM::CodeModel::Default) : LLVM::TargetMachine
+                        code_model = LLVM::CodeModel::Default, *, wasm_legacy_eh : Bool = emscripten?) : LLVM::TargetMachine
     case @architecture
     when "i386", "x86_64"
       LLVM.init_x86
@@ -256,7 +256,6 @@ class Crystal::Codegen::Target
       LLVM.init_webassembly
 
       {% unless LibLLVM::IS_LT_240 %}
-        disable_legacy_wasm_eh unless emscripten?
         features += ",+exception-handling" unless features.includes?("+exception-handling")
         features += ",+multivalue" unless features.includes?("+multivalue")
         features += ",+reference-types" unless features.includes?("+reference-types")
@@ -280,7 +279,19 @@ class Crystal::Codegen::Target
 
     target = LLVM::Target.from_triple(self.to_s)
     features = features.strip(',')
-    machine = target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+    machine =
+      {% if LibLLVM::IS_LT_240 %}
+        target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+      {% else %}
+        if @architecture == "wasm32"
+          @@wasm_eh_lock.sync do
+            configure_wasm_eh(wasm_legacy_eh)
+            target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+          end
+        else
+          target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+        end
+      {% end %}
 
     # FIXME: We need to disable global isel until https://reviews.llvm.org/D80898 is released,
     # or we fixed generating values for 0 sized types.
@@ -307,11 +318,13 @@ class Crystal::Codegen::Target
     environment == other.environment
   end
 
-  @@disable_legacy_wasm_eh = Atomic(Bool).new(false)
+  @@wasm_eh_lock = Crystal::SpinLock.new
+  @@wasm_legacy_eh : Bool? = nil
 
-  private def disable_legacy_wasm_eh : Nil
-    return if @@disable_legacy_wasm_eh.swap(true, :relaxed)
+  private def configure_wasm_eh(legacy : Bool) : Nil
+    return if @@wasm_legacy_eh == legacy
 
-    LLVM.parse_command_line_options %w[crystal -wasm-use-legacy-eh=false]
+    LLVM.parse_command_line_options(["crystal", legacy ? "-wasm-use-legacy-eh=true" : "-wasm-use-legacy-eh=false"])
+    @@wasm_legacy_eh = legacy
   end
 end
