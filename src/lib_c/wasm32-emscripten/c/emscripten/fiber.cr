@@ -24,4 +24,6 @@ lib LibC
   fun emscripten_stack_get_base : UInt
   fun emscripten_stack_get_end : UInt
   fun emscripten_stack_get_current : UInt
+  fun emscripten_stack_set_limits(base : Void*, max : Void*) : Void
+  fun _emscripten_stack_restore(sp : UInt) : Void
 end

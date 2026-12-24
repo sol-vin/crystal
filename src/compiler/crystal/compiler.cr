@@ -497,12 +497,39 @@ module Crystal
       elsif codegen_target.emscripten?
         link_flags = @link_flags || ""
         link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
-        unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE")
-          link_flags += " --profiling-funcs"
-          link_flags += " -sBINARYEN_EXTRA_PASSES=--strip-debug" if debug.none?
+        unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE") || link_flags.matches?(/ASYNCIFY\s*=/)
+          opt_pass = "-O1"
+          link_flags = link_flags.gsub(/(?:^|\s)(-O[01234sz])(?=\s|$)/) do
+            opt_pass = $1
+            ""
+          end
+          boehm_gc = wasm_boehm_gc?(program)
+          passes = [] of String
+          passes << "--asyncify"
+          passes << "--pass-arg=asyncify-ignore-imports"
+          removelist = ["__crystal_wasm_fiber_trampoline"]
+          if boehm_gc
+            removelist << "GC_*"
+            removelist << "platform_get_mem"
+          end
+          removelist << "__asan_*" if link_flags.includes?("fsanitize=address")
+          if output_dir
+            removelist_file = File.join(output_dir, "asyncify_removelist.txt").gsub('\\', '/')
+            File.write(removelist_file, removelist.join('\n') + "\n")
+            passes << "--pass-arg=asyncify-removelist@@#{removelist_file}"
+          else
+            removelist.each { |fn| passes << "--pass-arg=asyncify-removelist@#{fn}" }
+          end
+          passes << opt_pass unless opt_pass == "-O0"
+          passes << "--strip-debug" if debug.none?
+          link_flags += " -sWARN_ON_UNDEFINED_SYMBOLS=0" unless link_flags.includes?("UNDEFINED_SYMBOLS")
+          link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes.join(',')}"
         end
         {% unless LibLLVM::IS_LT_240 %}
           link_flags += " -fwasm-exceptions" unless link_flags.includes?("wasm-exceptions")
+          unless link_flags.includes?("WASM_LEGACY_EXCEPTIONS") || link_flags.matches?(/ASYNCIFY\s*=\s*0/)
+            link_flags += " -sWASM_LEGACY_EXCEPTIONS=1"
+          end
         {% end %}
         {% if flag?(:win32) %}
           if output_dir
@@ -748,7 +775,8 @@ module Crystal
         features += ",+bulk-memory" unless features.includes?("bulk-memory")
         features += ",+mutable-globals" unless features.includes?("mutable-globals")
       end
-      @codegen_target.to_target_machine(@mcpu || "", features, @optimization_mode, @mcmodel)
+      wasm_legacy_eh = @codegen_target.emscripten? && !@link_flags.try(&.includes?("WASM_LEGACY_EXCEPTIONS=0"))
+      @codegen_target.to_target_machine(@mcpu || "", features, @optimization_mode, @mcmodel, wasm_legacy_eh: wasm_legacy_eh)
     rescue ex : ArgumentError
       stderr.print colorize("Error: ").red.bold
       stderr.print "llc: "

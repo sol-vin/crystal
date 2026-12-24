@@ -3,7 +3,7 @@ require "crystal/system/fiber"
 class Fiber
   # :nodoc:
   class StackPool
-    STACK_SIZE = 8 * 1024 * 1024
+    STACK_SIZE = {{ flag?(:wasm32) ? 512 * 1024 : 8 * 1024 * 1024 }}
 
     {% unless flag?(:without_mt) %}
       @lock = Crystal::SpinLock.new
