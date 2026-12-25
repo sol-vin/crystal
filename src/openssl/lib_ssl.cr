@@ -24,6 +24,9 @@ require "./lib_crypto"
         {% end %}
       {% end %}
       {% ssl_version ||= "0.0.0" %}
+    {% elsif flag?(:android) || flag?(:wasm) %}
+      {% from_libressl = false %}
+      {% ssl_version = env("OPENSSL_VERSION") || "3.0.0" %}
     {% else %}
       # these have to be wrapped in `sh -c` since for MinGW-w64 the compiler
       # passes the command string to `LibC.CreateProcessW`
@@ -50,6 +53,9 @@ require "./lib_crypto"
   @[Link("crypto")]
   @[Link("crypt32")] # CertOpenStore, ...
   @[Link("user32")]  # GetProcessWindowStation, GetUserObjectInformationW, _MessageBoxW
+{% elsif flag?(:android) || flag?(:wasm) %}
+  @[Link("ssl")]
+  @[Link("crypto")]
 {% else %}
   @[Link(ldflags: "`command -v pkg-config > /dev/null && pkg-config --libs --silence-errors libssl || printf %s '-lssl -lcrypto'`")]
 {% end %}

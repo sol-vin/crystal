@@ -596,5 +596,26 @@ module Crystal
     def pointer_size
       @pointer_size ||= size_of(@llvm_context.pointer)
     end
+
+    # Collects named LLVM struct types created by this typer whose Crystal
+    # representation can contain heap pointers inside integer-backed union slots
+    # (`MixedUnionType`, `Tuple`/`NamedTuple` of mixed unions, or extern C unions).
+    def pointer_carrier_struct_names(into names : Set(String) = Set(String).new) : Set(String)
+      @cache.each do |crystal_type, llvm_type|
+        if llvm_type.kind.struct? && crystal_type.has_inner_pointers?
+          if name = llvm_type.struct_name
+            names << name
+          end
+        end
+      end
+      @struct_cache.each do |crystal_type, llvm_type|
+        if llvm_type.kind.struct? && crystal_type.has_inner_pointers?
+          if name = llvm_type.struct_name
+            names << name
+          end
+        end
+      end
+      names
+    end
   end
 end

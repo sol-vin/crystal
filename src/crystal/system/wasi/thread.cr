@@ -1,3 +1,6 @@
+{% if flag?(:emscripten) %}
+  require "c/emscripten/fiber"
+{% end %}
 {% unless flag?(:wasip1) || flag?(:wasip2) %}
   require "c/pthread"
 {% end %}
@@ -8,8 +11,8 @@ module Crystal::System::Thread
   def self.init : Nil
   end
 
-  def self.new_handle(thread_obj : ::Thread) : Handle
-    raise NotImplementedError.new("Crystal::System::Thread.new_handle")
+  private def init_handle : Nil
+    raise NotImplementedError.new("Crystal::System::Thread#init_handle")
   end
 
   def self.current_handle : Handle
@@ -54,8 +57,12 @@ module Crystal::System::Thread
   end
 
   private def stack_address : Void*
-    # TODO: Implement
-    Pointer(Void).null
+    {% if flag?(:emscripten) %}
+      Pointer(Void).new(LibC.emscripten_stack_get_end.to_u64)
+    {% else %}
+      # TODO: Implement
+      Pointer(Void).null
+    {% end %}
   end
 
   def self.init_suspend_resume : Nil

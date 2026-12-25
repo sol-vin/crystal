@@ -1,4 +1,4 @@
-{% skip_file if flag?(:wasip1) %}
+{% skip_file if flag?(:wasip1) || flag?(:emscripten) %}
 
 require "./spec_helper"
 require "../../support/win32"

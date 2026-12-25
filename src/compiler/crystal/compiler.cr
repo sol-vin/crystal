@@ -2,6 +2,7 @@ require "option_parser"
 require "file_utils"
 require "colorize"
 require "crystal/digest/md5"
+require "./wasm_gc"
 {% if flag?(:msvc) %}
   require "./loader"
 {% end %}
@@ -218,6 +219,14 @@ module Crystal
     # Program that was created for the last compilation.
     property! program : Program
 
+    # Optional in-process linker callback (e.g. LLD via liblapis_compiler)
+    # Invoked with (program, object_filenames, output_filename, output_dir)
+    property custom_linker : Proc(Program, Array(String), String, String, Nil)? = nil
+
+    # If `true`, emits a single unlinked object file (`<output>.o` / `<output>.obj`)
+    # even when `custom_linker` is unset or cross-compiling.
+    property? emit_obj_only = false
+
     # Compiles the given *source*, with *output_filename* as the name
     # of the generated executable.
     #
@@ -292,10 +301,11 @@ module Crystal
       program.filename = sources.first.filename
       program.codegen_target = codegen_target
       program.target_machine = create_target_machine
+      program.user_flags.concat @flags
       program.flags << "release" if release?
       program.flags << "debug" unless debug.none?
       program.flags << "static" if static?
-      program.user_flags.concat @flags
+      program.flags << "wasm_side_module" if codegen_target.emscripten? && @link_flags.try(&.includes?("SIDE_MODULE"))
       program.flags.concat @flags
       program.define_crystal_constants
       program.wants_doc = wants_doc?
@@ -339,9 +349,13 @@ module Crystal
       exit 1
     end
 
-    private def bc_flags_changed?(output_dir)
+    private def bc_flags_changed?(program, output_dir)
       bc_flags_changed = true
-      current_bc_flags = "#{@codegen_target}|#{@mcpu}|#{@mattr}|#{@link_flags}|#{@mcmodel}"
+      sorted_flags = program.flags.to_a.sort!.join(',')
+      current_bc_flags = "#{@codegen_target}|#{@mcpu}|#{@mattr}|#{@link_flags}|#{@mcmodel}|#{sorted_flags}"
+      if wasm_boehm_gc?(program)
+        current_bc_flags += "|wasm-gc-roots-v3"
+      end
       bc_flags_filename = "#{output_dir}/bc_flags#{optimization_mode.suffix}"
       if File.file?(bc_flags_filename)
         previous_bc_flags = File.read(bc_flags_filename).strip
@@ -352,32 +366,40 @@ module Crystal
     end
 
     private def codegen(program, node : ASTNode, sources, output_filename)
+      use_single_obj_cross = @emit_obj_only || (@cross_compile && @custom_linker.nil?)
+
       llvm_modules = @progress_tracker.stage("Codegen (crystal)") do
         program.codegen node, debug: debug, frame_pointers: frame_pointers,
-          single_module: @single_module || @cross_compile || !@emit_targets.none?
+          single_module: @single_module || use_single_obj_cross || !@emit_targets.none?
       end
 
       compiled_units = CacheDir.instance.lock(sources.first.filename) do |output_dir|
-        bc_flags_changed = bc_flags_changed? output_dir
+        bc_flags_changed = bc_flags_changed?(program, output_dir)
         target_triple = target_machine.triple
+        pointer_carrier_structs = if wasm_boehm_gc?(program)
+                                    names = Set(String).new
+                                    llvm_modules.each_value { |info| info.typer.pointer_carrier_struct_names(names) }
+                                    names
+                                  end
 
         units = llvm_modules.map do |type_name, info|
           llvm_mod = info.mod
           llvm_mod.target = target_triple
-          CompilationUnit.new(self, program, type_name, llvm_mod, output_dir, bc_flags_changed)
+          CompilationUnit.new(self, program, type_name, llvm_mod, output_dir, bc_flags_changed, pointer_carrier_structs)
         end
 
-        if @cross_compile
+        if use_single_obj_cross
           cross_compile program, units, output_filename
         else
-          codegen program, units, output_filename, output_dir
+          is_host_target = (@codegen_target == Config.host_target)
+          units = codegen program, units, output_filename, output_dir
 
           {% if flag?(:darwin) %}
-            run_dsymutil(output_filename) unless debug.none?
+            run_dsymutil(output_filename) if is_host_target && !debug.none?
           {% end %}
 
           {% if flag?(:msvc) %}
-            copy_dlls(program, output_filename) unless static?
+            copy_dlls(program, output_filename) if is_host_target && !static?
           {% end %}
         end
         units
@@ -404,7 +426,9 @@ module Crystal
       program.each_dll_path do |path, found|
         if found
           dest = File.join(output_directory, File.basename(path))
-          File.copy(path, dest) unless File.exists?(dest)
+          if !File.exists?(dest) || File.size(path) != File.size(dest)
+            File.copy(path, dest)
+          end
         else
           not_found ||= [] of String
           not_found << path
@@ -423,20 +447,27 @@ module Crystal
 
       @progress_tracker.stage("Codegen (bc+obj)") do
         optimize llvm_mod, target_machine unless @optimization_mode.o0?
+        prepare_codegen(program, llvm_mod, unit.pointer_carrier_structs)
         unit.emit(@emit_targets | EmitTarget::OBJ, emit_base_filename, output_filename, from_cache: false)
       end
 
       object_names = [output_filename]
       output_filename = output_filename.rchop(unit.object_extension)
-      _, command, args = linker_command(program, object_names, output_filename, nil)
-      print_command(command, args)
+      if custom_ln = @custom_linker
+        @progress_tracker.stage("Codegen (linking)") do
+          custom_ln.call(program, object_names, output_filename, File.dirname(object_names.first))
+        end
+      else
+        _, command, args = linker_command(program, object_names, output_filename, nil)
+        print_command(command, args)
+      end
     end
 
     private def print_command(command, args)
       stdout.puts command.sub(%("${@}"), args && Process.quote(args))
     end
 
-    private def linker_command(program : Program, object_names, output_filename, output_dir, expand = false)
+    protected def linker_command(program : Program, object_names, output_filename, output_dir, expand = false)
       codegen_target = program.codegen_target
 
       if codegen_target.msvc?
@@ -483,10 +514,58 @@ module Crystal
         end
 
         {linker, cmd, nil}
+      elsif codegen_target.emscripten?
+        link_flags = @link_flags || ""
+        link_flags += " -sSTACK_SIZE=8388608" unless link_flags.includes?("STACK_SIZE")
+        unless link_flags.includes?("BINARYEN_EXTRA_PASSES") || link_flags.includes?("SIDE_MODULE") || link_flags.matches?(/ASYNCIFY\s*=/)
+          opt_pass = "-O1"
+          link_flags = link_flags.gsub(/(?:^|\s)(-O[01234sz])(?=\s|$)/) do
+            opt_pass = $1
+            ""
+          end
+          boehm_gc = wasm_boehm_gc?(program)
+          passes = [] of String
+          passes << "--asyncify"
+          passes << "--pass-arg=asyncify-ignore-imports"
+          removelist = ["__crystal_wasm_fiber_trampoline"]
+          if boehm_gc
+            removelist << "GC_*"
+            removelist << "platform_get_mem"
+          end
+          removelist << "__asan_*" if link_flags.includes?("fsanitize=address")
+          if output_dir
+            removelist_file = File.join(output_dir, "asyncify_removelist.txt").gsub('\\', '/')
+            File.write(removelist_file, removelist.join('\n') + "\n")
+            passes << "--pass-arg=asyncify-removelist@@#{removelist_file}"
+          else
+            removelist.each { |fn| passes << "--pass-arg=asyncify-removelist@#{fn}" }
+          end
+          passes << opt_pass unless opt_pass == "-O0"
+          passes << "--strip-debug" if debug.none?
+          link_flags += " -sWARN_ON_UNDEFINED_SYMBOLS=0" unless link_flags.includes?("UNDEFINED_SYMBOLS")
+          link_flags += " --profiling-funcs -sBINARYEN_EXTRA_PASSES=#{passes.join(',')}"
+        end
+        {% unless LibLLVM::IS_LT_240 %}
+          link_flags += " -fwasm-exceptions" unless link_flags.includes?("wasm-exceptions")
+          unless link_flags.includes?("WASM_LEGACY_EXCEPTIONS") || link_flags.matches?(/ASYNCIFY\s*=\s*0/)
+            link_flags += " -sWASM_LEGACY_EXCEPTIONS=1"
+          end
+        {% end %}
+        {% if flag?(:win32) %}
+          if output_dir
+            return gnu_windows_linker_command("emcc", program, object_names, output_filename, output_dir, link_flags, expand)
+          end
+        {% end %}
+        {"emcc", %(emcc "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       elsif codegen_target.wasm?
         link_flags = @link_flags || ""
         link_flags += " -lc"
         ld = codegen_target.environment == "wasip1" ? "wasm-ld" : "wasm-component-ld"
+        {% if flag?(:win32) %}
+          if output_dir
+            return gnu_windows_linker_command(ld, program, object_names, output_filename, output_dir, link_flags, expand)
+          end
+        {% end %}
         {ld, %(#{ld} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       elsif program.has_flag? "avr"
         link_flags = @link_flags || ""
@@ -496,26 +575,12 @@ module Crystal
         link_flags = @link_flags || ""
         link_flags += " -Wl,--stack,0x800000"
         link_flags = use_modern_linker(link_flags)
-        lib_flags = program.lib_flags(@cross_compile)
-        lib_flags = expand_lib_flags(lib_flags) if expand
-        cmd = %(#{DEFAULT_LINKER} #{Process.quote_windows(object_names)} -o #{Process.quote_windows(output_filename)} #{link_flags} #{lib_flags}).gsub('\n', ' ')
-
-        if cmd.size > 32000
-          # The command line would be too big, pass the args through a file instead.
-          # GCC response file does not interpret those args as shell-escaped
-          # arguments, we must rebuild the whole command line
-          args_filename = "#{output_dir}/linker_args.txt"
-          File.open(args_filename, "w") do |f|
-            object_names.each do |object_name|
-              f << object_name.gsub(GCC_RESPONSE_FILE_TR) << ' '
-            end
-            f << "-o " << output_filename.gsub(GCC_RESPONSE_FILE_TR) << ' '
-            f << link_flags << ' ' << lib_flags
-          end
-          cmd = "#{DEFAULT_LINKER} #{Process.quote_windows("@" + args_filename)}"
-        end
-
-        {DEFAULT_LINKER, cmd, nil}
+        gnu_windows_linker_command(DEFAULT_LINKER, program, object_names, output_filename, output_dir, link_flags, expand)
+      elsif codegen_target.android?
+        link_flags = @link_flags || ""
+        link_flags += " -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" unless link_flags.includes?("max-page-size")
+        link_flags += " -Wl,--eh-frame-hdr" unless link_flags.includes?("eh-frame-hdr")
+        {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       else
         link_flags = @link_flags || ""
         link_flags += " -rdynamic"
@@ -530,6 +595,29 @@ module Crystal
 
         {DEFAULT_LINKER, %(#{DEFAULT_LINKER} "${@}" -o #{Process.quote_posix(output_filename)} #{link_flags} #{program.lib_flags(@cross_compile)}), object_names}
       end
+    end
+
+    private def gnu_windows_linker_command(linker, program, object_names, output_filename, output_dir, link_flags, expand)
+      lib_flags = program.lib_flags(@cross_compile)
+      lib_flags = expand_lib_flags(lib_flags) if expand
+      cmd = %(#{linker} #{Process.quote_windows(object_names)} -o #{Process.quote_windows(output_filename)} #{link_flags} #{lib_flags}).gsub('\n', ' ')
+
+      if cmd.size > 32000 && output_dir
+        # The command line would be too big, pass the args through a file instead.
+        # GCC response file does not interpret those args as shell-escaped
+        # arguments, we must rebuild the whole command line
+        args_filename = "#{output_dir}/linker_args.txt"
+        File.open(args_filename, "w") do |f|
+          object_names.each do |object_name|
+            f << object_name.gsub(GCC_RESPONSE_FILE_TR) << ' '
+          end
+          f << "-o " << output_filename.gsub(GCC_RESPONSE_FILE_TR) << ' '
+          f << link_flags << ' ' << lib_flags
+        end
+        cmd = "#{linker} #{Process.quote_windows("@" + args_filename)}"
+      end
+
+      {linker, cmd, nil}
     end
 
     # Tests if `mold` or `lld` are available and prefers them as linkers over
@@ -601,8 +689,12 @@ module Crystal
       output_filename = File.expand_path(output_filename)
 
       @progress_tracker.stage("Codegen (linking)") do
-        Dir.cd(output_dir) do
-          run_linker *linker_command(program, object_names, output_filename, output_dir, expand: true)
+        if custom_ln = @custom_linker
+          custom_ln.call(program, object_names, output_filename, output_dir)
+        else
+          Dir.cd(output_dir) do
+            run_linker *linker_command(program, object_names, output_filename, output_dir, expand: true)
+          end
         end
       end
 
@@ -706,7 +798,14 @@ module Crystal
     end
 
     def create_target_machine
-      @codegen_target.to_target_machine(@mcpu || "", @mattr || "", @optimization_mode, @mcmodel)
+      features = @mattr || ""
+      if @codegen_target.wasm? && @flags.includes?("execution_context")
+        features += ",+atomics" unless features.includes?("atomics")
+        features += ",+bulk-memory" unless features.includes?("bulk-memory")
+        features += ",+mutable-globals" unless features.includes?("mutable-globals")
+      end
+      wasm_legacy_eh = @codegen_target.emscripten? && !@link_flags.try(&.includes?("WASM_LEGACY_EXCEPTIONS=0"))
+      @codegen_target.to_target_machine(@mcpu || "", features, @optimization_mode, @mcmodel, wasm_legacy_eh: wasm_legacy_eh)
     rescue ex : ArgumentError
       stderr.print colorize("Error: ").red.bold
       stderr.print "llc: "
@@ -722,6 +821,19 @@ module Crystal
       LLVM::PassBuilderOptions.new do |options|
         options.set_merge_functions(true)
         LLVM.run_passes(llvm_mod, "mergefunc,default<#{optimization_mode}>", target_machine, options)
+      end
+    end
+
+    protected def wasm_boehm_gc?(program : Program) : Bool
+      program.codegen_target.wasm? &&
+        !program.has_flag?("gc_none") &&
+        (program.has_flag?("gc_boehm") || (program.codegen_target.emscripten? && program.has_flag?("without_mt")))
+    end
+
+    protected def prepare_codegen(program : Program, llvm_mod : LLVM::Module, pointer_carrier_structs : Set(String)? = nil) : Nil
+      if wasm_boehm_gc?(program)
+        WasmGC.run(llvm_mod, pointer_carrier_structs)
+        llvm_mod.verify
       end
     end
 
@@ -776,17 +888,20 @@ module Crystal
     # An LLVM::Module with information to compile it.
     class CompilationUnit
       getter compiler
+      getter program
       getter name
       getter original_name
       getter llvm_mod
+      getter pointer_carrier_structs : Set(String)?
       property? reused_previous_compilation = false
       getter object_extension : String
       @memory_buffer : LLVM::MemoryBuffer?
       @object_name : String?
       @bc_name : String?
 
-      def initialize(@compiler : Compiler, program : Program, @name : String,
-                     @llvm_mod : LLVM::Module, @output_dir : String, @bc_flags_changed : Bool)
+      def initialize(@compiler : Compiler, @program : Program, @name : String,
+                     @llvm_mod : LLVM::Module, @output_dir : String, @bc_flags_changed : Bool,
+                     @pointer_carrier_structs : Set(String)? = nil)
         @name = "_main" if @name == ""
         @original_name = @name
         @name = String.build do |str|
@@ -887,6 +1002,7 @@ module Crystal
         temporary_object_name = self.temporary_object_name
         target_machine = compiler.create_target_machine
         compiler.optimize llvm_mod, target_machine if optimize && !compiler.optimization_mode.o0?
+        compiler.prepare_codegen(program, llvm_mod, pointer_carrier_structs) if optimize
         target_machine.emit_obj_to_file llvm_mod, temporary_object_name
         FileUtils.mv(temporary_object_name, file_name)
       end

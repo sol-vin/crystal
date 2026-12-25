@@ -106,13 +106,18 @@ module Crystal::System::File
   private def self.accessible?(path, mode, *, follow_symlinks = true)
     path.check_no_null_byte
 
-    {% if flag?(:dragonfly) || flag?(:openbsd) || flag?(:solaris) || flag?(:wasi) %}
+    {% if flag?(:dragonfly) || flag?(:openbsd) || flag?(:solaris) || flag?(:wasm) %}
       unless follow_symlinks
         ret = LibC.lstat(path, out stat)
         return false if ret == -1
         return true if mode == LibC::F_OK
         return true if (stat.st_mode & LibC::S_IFMT) == LibC::S_IFLNK
       end
+      {% if flag?(:emscripten) %}
+        # Emscripten NODERAWFS lookupPath uses lstatSync even when follow is true.
+        return false if LibC.stat(path, out _) == -1
+        return true if mode == LibC::F_OK
+      {% end %}
       LibC.access(path, mode) == 0
     {% else %}
       flags = follow_symlinks ? 0 : LibC::AT_SYMLINK_NOFOLLOW

@@ -62,6 +62,7 @@ class Crystal::CodeGenVisitor
 
     msvc = @program.codegen_target.msvc?
     wasm = @program.codegen_target.wasm?
+    wasm_asyncify_eh = @program.codegen_target.emscripten? && !builder.end
     funclet_eh = msvc || wasm
 
     if msvc
@@ -89,6 +90,15 @@ class Crystal::CodeGenVisitor
       ensure_exception_handlers = (@ensure_exception_handlers ||= [] of Handler)
       ensure_exception_handlers.push Handler.new(node, context)
 
+      pre_try_block = nil
+      try_body_block = nil
+      catch_dispatch_block = nil
+      if wasm_asyncify_eh
+        pre_try_block = insert_block
+        try_body_block, catch_dispatch_block = new_blocks "try_body", "catch_target"
+        position_at_end try_body_block
+      end
+
       # Codegen the body of the exception handler
       # All exceptions raised in here will enter rescue_block. We tell the codegen to make this happen
       # by setting `@rescue_block`.
@@ -105,6 +115,17 @@ class Crystal::CodeGenVisitor
         phi.add @last, node_else.type?
       else
         phi.add @last, node.body.type?
+      end
+
+      fake_try_ex = nil
+      if wasm_asyncify_eh
+        body_has_unwind = basic_block_has_uses?(rescue_block)
+        position_at_end pre_try_block.not_nil!
+        if body_has_unwind
+          fake_try_ex = emit_wasm_eh_false_branch(catch_dispatch_block.not_nil!, try_body_block.not_nil!)
+        else
+          br try_body_block.not_nil!
+        end
       end
 
       # Here we start codegenning what happens once an exception is raised.
@@ -148,7 +169,11 @@ class Crystal::CodeGenVisitor
 
           caught_exception = load exception_llvm_type, caught_exception_ptr
         else # wasm
-          unwind_ex_obj = wasm_catch_exception catch_switch, "catch_target"
+          if wasm_asyncify_eh
+            unwind_ex_obj = wasm_catch_exception(catch_switch, catch_dispatch_block.not_nil!, fake_try_ex ? pre_try_block : nil, fake_try_ex)
+          else
+            unwind_ex_obj = wasm_catch_exception catch_switch, "catch_target"
+          end
           caught_exception = unwind_ex_obj
 
           @catch_pad = old_catch_pad
@@ -174,6 +199,10 @@ class Crystal::CodeGenVisitor
         caught_exception = int2ptr caught_exception_ptr, llvm_typer.type_id_pointer
       end
 
+      pre_rescue_ensure_block = nil
+      rescues_entry_block = nil
+      rescue_ensure_dispatch_block = nil
+
       if node_rescues
         old_rescue_block = @rescue_block
 
@@ -181,6 +210,11 @@ class Crystal::CodeGenVisitor
         # Here we set up the rescue block for that purpose.
         if node_ensure
           rescue_ensure_block = new_block "rescue_ensure"
+          if wasm_asyncify_eh
+            pre_rescue_ensure_block = insert_block
+            rescues_entry_block, rescue_ensure_dispatch_block = new_blocks "rescues_entry", "rescue_ensure_target"
+            position_at_end rescues_entry_block
+          end
         else
           rescue_ensure_block = @rescue_block
         end
@@ -267,6 +301,17 @@ class Crystal::CodeGenVisitor
       # This is the block in which all exceptions raised in any `rescue` block end up.
       # We want to run the ensure and re-raise.
       if node_ensure && rescue_ensure_block
+        fake_rescue_ex = nil
+        if wasm_asyncify_eh && pre_rescue_ensure_block
+          rescues_have_unwind = basic_block_has_uses?(rescue_ensure_block)
+          position_at_end pre_rescue_ensure_block
+          if rescues_have_unwind
+            fake_rescue_ex = emit_wasm_eh_false_branch(rescue_ensure_dispatch_block.not_nil!, rescues_entry_block.not_nil!)
+          else
+            br rescues_entry_block.not_nil!
+          end
+        end
+
         position_at_end rescue_ensure_block
         set_artificial_debug_location if @debug.line_numbers?
 
@@ -282,7 +327,11 @@ class Crystal::CodeGenVisitor
           if msvc
             @catch_pad = builder.catch_pad catch_switch, [void_ptr_type_descriptor, int32(0), llvm_context.pointer.null]
           else # wasm
-            unwind_ex_obj = wasm_catch_exception catch_switch, "rescue_ensure_target"
+            if wasm_asyncify_eh && rescue_ensure_dispatch_block
+              unwind_ex_obj = wasm_catch_exception(catch_switch, rescue_ensure_dispatch_block, fake_rescue_ex ? pre_rescue_ensure_block : nil, fake_rescue_ex)
+            else
+              unwind_ex_obj = wasm_catch_exception catch_switch, "rescue_ensure_target"
+            end
             @catch_pad = old_catch_pad
           end
         else
@@ -382,17 +431,52 @@ class Crystal::CodeGenVisitor
     end
   end
 
-  private def wasm_catch_exception(catch_switch, catch_target_name)
+  private def wasm_catch_exception(catch_switch, catch_target_name : String)
+    wasm_catch_exception(catch_switch, new_block(catch_target_name))
+  end
+
+  private def wasm_catch_exception(catch_switch, catch_target : LLVM::BasicBlock, pre_try_block : LLVM::BasicBlock? = nil, fake_ex : LLVM::Value? = nil)
     # A null type filter catches the tag used by llvm.wasm.throw.
+    catch_pad_block = insert_block
     catch_pad = builder.catch_pad catch_switch, [llvm_context.pointer.null]
     unwind_ex_obj = call wasm_get_exception_fun, [catch_pad]
 
     # Leave the funclet before generating Crystal code. In particular, an
     # ensure can contain another handler, which must be outside this pad.
-    catch_target = new_block catch_target_name
+    # On Emscripten (legacy WASM EH + Binaryen Asyncify), `pre_try_block` adds a
+    # static non-foldable non-null pointer edge to `catch_target` so
+    # `catch_pad_block` does not dominate `catch_target` even at `-O3`;
+    # otherwise LLVM's `WebAssemblyExceptionInfo` maps all `rescue` and
+    # exceptional `ensure` blocks into `Try::catchBodies`, which Binaryen
+    # Asyncify skips instrumenting for fiber unwind/rewind.
     builder.build_catch_ret catch_pad, catch_target
     position_at_end catch_target
 
-    unwind_ex_obj
+    if (pre_try = pre_try_block) && (pre_ex = fake_ex)
+      phi llvm_context.pointer, [pre_try, catch_pad_block], [pre_ex, unwind_ex_obj]
+    else
+      unwind_ex_obj
+    end
+  end
+
+  private def basic_block_has_uses?(block : LLVM::BasicBlock) : Bool
+    !LibLLVM.get_first_use(LibLLVM.basic_block_as_value(block)).null?
+  end
+
+  private def wasm_eh_false_global : LLVM::Value
+    @llvm_mod.globals["__crystal_wasm_eh_false"]? || begin
+      global = @llvm_mod.globals.add(@llvm_context.pointer, "__crystal_wasm_eh_false")
+      global.linkage = LLVM::Linkage::Internal
+      global.initializer = @llvm_context.pointer.null
+      global.global_constant = false
+      global
+    end
+  end
+
+  private def emit_wasm_eh_false_branch(false_target : LLVM::BasicBlock, normal_target : LLVM::BasicBlock) : LLVM::Value
+    fake_ex = load(llvm_context.pointer, wasm_eh_false_global)
+    fake_ex.volatile = true
+    cond not_null_pointer?(fake_ex), false_target, normal_target
+    fake_ex
   end
 end

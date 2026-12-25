@@ -29,7 +29,7 @@ describe "Signal" do
     pending "CHLD.reset removes previously set trap"
   {% end %}
 
-  {% unless flag?(:win32) || flag?(:dragonfly) || flag?(:wasi) %}
+  {% unless flag?(:win32) || flag?(:dragonfly) || flag?(:wasm) %}
     # can't use SIGUSR1/SIGUSR2 on FreeBSD because Boehm uses them to suspend/resume threads
     signal1 = {% if flag?(:freebsd) %} Signal.new(LibC::SIGRTMAX - 1) {% else %} Signal::USR1 {% end %}
     signal2 = {% if flag?(:freebsd) %} Signal.new(LibC::SIGRTMAX - 2) {% else %} Signal::USR2 {% end %}

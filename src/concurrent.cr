@@ -6,6 +6,10 @@ require "crystal/tracing"
   {% raise "The legacy 'preview_mt' runtime is no longer available. Resize the default execution context, or start additional contexts instead." %}
 {% end %}
 
+{% if (flag?(:wasip1) || flag?(:wasip2)) && !flag?(:without_mt) %}
+  {% raise "Execution contexts are not supported on wasip1 and wasip2 targets" %}
+{% end %}
+
 {% if !flag?(:without_mt) %}
   require "fiber/execution_context"
 {% else %}

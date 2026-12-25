@@ -572,7 +572,7 @@ module HTTP
 end
 
 require "./status"
-{% unless flag?(:wasi) %}
+{% unless flag?(:wasm) %}
   require "./request"
   require "./client/response"
 {% end %}

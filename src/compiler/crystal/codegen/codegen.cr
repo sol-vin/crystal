@@ -2737,6 +2737,10 @@ module Crystal
           end
         end
       end
+    elsif name.includes?('@')
+      # In ELF, `@` separates a symbol name from its version (`symbol@VERSION`),
+      # causing `ld.lld -shared` to fail with `has undefined version` on multi-module DSOs.
+      name.gsub('@', '~')
     else
       name
     end

@@ -97,6 +97,8 @@ class Crystal::Codegen::Target
       "android"
     when .wasi?
       "wasi"
+    when .emscripten?
+      "emscripten"
     else
       environment
     end
@@ -104,17 +106,18 @@ class Crystal::Codegen::Target
 
   def executable_extension
     case
-    when windows? then ".exe"
-    when avr?     then ".elf"
-    else               ""
+    when windows?    then ".exe"
+    when avr?        then ".elf"
+    when emscripten? then ".js"
+    else                  ""
     end
   end
 
   def object_extension
     case
-    when windows? then ".obj"
-    when wasm?    then ".wasm"
-    else               ".o"
+    when windows?              then ".obj"
+    when wasm? && !emscripten? then ".wasm"
+    else                            ".o"
     end
   end
 
@@ -150,6 +153,17 @@ class Crystal::Codegen::Target
     environment_parts.any? &.starts_with?("android")
   end
 
+  def android_api_level : Int32?
+    environment_parts.each do |part|
+      if part.starts_with?("android") && part.size > 7
+        if ver = part[7..].to_i?
+          return ver
+        end
+      end
+    end
+    nil
+  end
+
   def linux?
     @environment.starts_with?("linux")
   end
@@ -162,12 +176,16 @@ class Crystal::Codegen::Target
     @environment.starts_with?("wasi")
   end
 
+  def emscripten?
+    @environment.starts_with?("emscripten")
+  end
+
   def bsd?
     freebsd? || netbsd? || openbsd? || dragonfly?
   end
 
   def unix?
-    macos? || bsd? || linux? || wasi? || solaris?
+    macos? || bsd? || linux? || android? || wasi? || emscripten? || solaris?
   end
 
   def gnu?
@@ -175,7 +193,7 @@ class Crystal::Codegen::Target
   end
 
   def musl?
-    environment_parts.any? &.in?("musl", "musleabi", "musleabihf")
+    environment_parts.any?(&.in?("musl", "musleabi", "musleabihf")) || emscripten?
   end
 
   def windows?
@@ -223,7 +241,7 @@ class Crystal::Codegen::Target
   end
 
   def to_target_machine(cpu = "", features = "", optimization_mode = Compiler::OptimizationMode::O0,
-                        code_model = LLVM::CodeModel::Default) : LLVM::TargetMachine
+                        code_model = LLVM::CodeModel::Default, *, wasm_legacy_eh : Bool = emscripten?) : LLVM::TargetMachine
     case @architecture
     when "i386", "x86_64"
       LLVM.init_x86
@@ -249,7 +267,6 @@ class Crystal::Codegen::Target
       LLVM.init_webassembly
 
       {% unless LibLLVM::IS_LT_240 %}
-        disable_legacy_wasm_eh
         features += ",+exception-handling" unless features.includes?("+exception-handling")
         features += ",+multivalue" unless features.includes?("+multivalue")
         features += ",+reference-types" unless features.includes?("+reference-types")
@@ -273,7 +290,19 @@ class Crystal::Codegen::Target
 
     target = LLVM::Target.from_triple(self.to_s)
     features = features.strip(',')
-    machine = target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+    machine =
+      {% if LibLLVM::IS_LT_240 %}
+        target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+      {% else %}
+        if @architecture == "wasm32"
+          @@wasm_eh_lock.sync do
+            configure_wasm_eh(wasm_legacy_eh)
+            target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+          end
+        else
+          target.create_target_machine(self.to_s, cpu: cpu, features: features, opt_level: opt_level, reloc: reloc, code_model: code_model).not_nil!
+        end
+      {% end %}
 
     # FIXME: We need to disable global isel until https://reviews.llvm.org/D80898 is released,
     # or we fixed generating values for 0 sized types.
@@ -300,11 +329,13 @@ class Crystal::Codegen::Target
     environment == other.environment
   end
 
-  @@disable_legacy_wasm_eh = Atomic(Bool).new(false)
+  @@wasm_eh_lock = Crystal::SpinLock.new
+  @@wasm_legacy_eh : Bool? = nil
 
-  private def disable_legacy_wasm_eh : Nil
-    return if @@disable_legacy_wasm_eh.swap(true, :relaxed)
+  private def configure_wasm_eh(legacy : Bool) : Nil
+    return if @@wasm_legacy_eh == legacy
 
-    LLVM.parse_command_line_options %w[crystal -wasm-use-legacy-eh=false]
+    LLVM.parse_command_line_options(["crystal", legacy ? "-wasm-use-legacy-eh=true" : "-wasm-use-legacy-eh=false"])
+    @@wasm_legacy_eh = legacy
   end
 end

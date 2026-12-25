@@ -51,6 +51,19 @@ class LLVM::Module
   def new_builder : Builder
     {% if LibLLVM::IS_LT_240 %}
       Builder.new(LibLLVM.create_builder_in_context(@context), @context)
+    {% elsif flag?(:win32) && !flag?(:static) %}
+      # Windows LLVM 24 `LLVM-C.dll` snapshots that omit `LLVMCreateBuilderForModule`
+      # from their DEF exports wrap `DelayedIRBuilder` via `LLVMCreateBuilderInContext`.
+      # Binding and clearing a transient entry block initializes `DelayedIRBuilder::Builder`
+      # with `Module &M` (`self`) cleanly using standard C-API exports.
+      raw_b = LibLLVM.create_builder_in_context(@context)
+      fn_ty = LibLLVM.function_type(LibLLVM.void_type_in_context(@context), nil, 0, 0)
+      tmp_fn = LibLLVM.add_function(self, "__llvm24_builder_init", fn_ty)
+      tmp_bb = LibLLVM.append_basic_block_in_context(@context, tmp_fn, "")
+      LibLLVM.position_builder_at_end(raw_b, tmp_bb)
+      LibLLVM.clear_insertion_position(raw_b)
+      LibLLVM.delete_function(tmp_fn)
+      Builder.new(raw_b, self)
     {% else %}
       Builder.new(LibLLVM.create_builder_for_module(self), self)
     {% end %}

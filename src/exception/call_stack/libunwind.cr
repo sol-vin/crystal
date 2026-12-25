@@ -31,7 +31,9 @@ struct Exception::CallStack
   def self.setup_crash_handler
     {% if flag?(:win32) %}
       Crystal::System::Signal.setup_seh_handler
-    {% else %}
+    {% elsif !flag?(:android) || flag?(:android_segfault_handler) %}
+      # On Android, ART's `libsigchain` owns `SIGSEGV` for managed null-pointer
+      # checks; never overwrite it unless explicitly requested.
       Crystal::System::Signal.setup_segfault_handler
     {% end %}
   end

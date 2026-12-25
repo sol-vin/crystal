@@ -9,7 +9,11 @@ require "./save_options"
 # * libxml2
 #
 # See https://crystal-lang.org/reference/man/required_libraries.html#other-stdlib-libraries
-@[Link("xml2", pkg_config: "libxml-2.0")]
+{% if flag?(:android) || flag?(:wasm) %}
+  @[Link("xml2")]
+{% else %}
+  @[Link("xml2", pkg_config: "libxml-2.0")]
+{% end %}
 {% if compare_versions(Crystal::VERSION, "1.11.0-dev") >= 0 %}
   @[Link(dll: "libxml2.dll")]
   {% if flag?("win32") %}
@@ -33,6 +37,8 @@ lib LibXML
       {% end %}
     {% end %}
     VERSION = {{ version || "2.9.0" }}
+  {% elsif flag?(:android) || flag?(:wasm) %}
+    VERSION = "2.9.14"
   {% else %}
     VERSION = {{`sh -c "pkg-config libxml-2.0 --silence-errors --modversion 2> /dev/null || echo 2.9.0"`.strip.stringify}}
   {% end %}
