@@ -8,7 +8,6 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
   struct Event
     enum Type
       Sleep
-      SelectTimeout
       Timeout
       Resume
     end
@@ -18,7 +17,6 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
     getter! wake_at : Time::Instant
     getter? timed_out : Bool = false
     property cancelation_token : Fiber::CancelationToken = Fiber::CancelationToken.unarmed
-    property timeout_select_action : Channel::TimeoutAction?
 
     include PointerPairingHeap::Node
 
@@ -47,9 +45,8 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
       @event = Event.new(type, fiber)
     end
 
-    def add(timeout : Time::Span, timeout_select_action : Channel::TimeoutAction? = nil) : Nil
+    def add(timeout : Time::Span) : Nil
       @event.wake_at = Crystal::System::Time.instant + timeout
-      @event.timeout_select_action = timeout_select_action
       EventLoop.current.as(Emscripten).add_timer(pointerof(@event))
     end
 
@@ -130,30 +127,29 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
     {% end %}
 
     loop do
-      event = @timers_lock.sync do
-        ready : Pointer(Event)? = nil
+      fiber = @timers_lock.sync do
+        ready : Fiber? = nil
         @timers.dequeue_ready do |ev|
-          ready = ev
-          break
+          f = ev.value.fiber
+          case ev.value.type
+          in .timeout?
+            if f.try_cancel?(ev.value.cancelation_token)
+              ev.value.timed_out!
+              ev.value.wake_at = nil
+              ready = f
+              break
+            end
+            ev.value.wake_at = nil
+          in .sleep?, .resume?
+            ev.value.timed_out!
+            ev.value.wake_at = nil
+            ready = f
+            break
+          end
         end
         ready
       end
-      break unless event
-
-      fiber = event.value.fiber
-      case event.value.type
-      in .select_timeout?
-        next unless select_action = event.value.timeout_select_action
-        next unless select_action.time_expired?
-        event.value.wake_at = nil
-      in .timeout?
-        next unless fiber.try_cancel?(event.value.cancelation_token)
-        event.value.timed_out!
-        event.value.wake_at = nil
-      in .sleep?, .resume?
-        event.value.timed_out!
-        event.value.wake_at = nil
-      end
+      break unless fiber
 
       yield fiber
     end
@@ -212,10 +208,6 @@ class Crystal::EventLoop::Emscripten < Crystal::EventLoop
 
   def create_resume_event(fiber : Fiber) : Crystal::EventLoop::Event
     FiberEvent.new(:resume, fiber)
-  end
-
-  def create_timeout_event(fiber : Fiber) : Crystal::EventLoop::Event
-    FiberEvent.new(:select_timeout, fiber)
   end
 
   def pipe(read_blocking : Bool?, write_blocking : Bool?) : {IO::FileDescriptor, IO::FileDescriptor}

@@ -58,7 +58,7 @@ class Crystal::ABI::Wasm32 < Crystal::ABI
   end
 
   private def non_struct(type, context)
-    attr = type == context.int1 ? LLVM::Attribute::ZExt : nil
+    attr = type == context.int1 ? context.enum_attribute(:z_ext) : nil
     ArgType.direct(type, attr: attr)
   end
 
@@ -69,10 +69,10 @@ class Crystal::ABI::Wasm32 < Crystal::ABI
       if size(rty) == 0
         ArgType.direct(context.void)
       elsif scalar = single_scalar_element(rty)
-        attr = scalar == context.int1 ? LLVM::Attribute::ZExt : nil
+        attr = scalar == context.int1 ? context.enum_attribute(:z_ext) : nil
         ArgType.direct(rty, cast: scalar, attr: attr)
       else
-        ArgType.indirect(rty, LLVM::Attribute::StructRet)
+        ArgType.indirect(rty, context.type_attribute(:struct_ret, rty))
       end
     else
       non_struct(rty, context)
@@ -85,10 +85,10 @@ class Crystal::ABI::Wasm32 < Crystal::ABI
         if size(t) == 0
           ArgType.ignore(t)
         elsif scalar = single_scalar_element(t)
-          attr = scalar == context.int1 ? LLVM::Attribute::ZExt : nil
+          attr = scalar == context.int1 ? context.enum_attribute(:z_ext) : nil
           ArgType.direct(t, cast: scalar, attr: attr)
         else
-          ArgType.indirect(t, LLVM::Attribute::ByVal)
+          ArgType.indirect(t, context.type_attribute(:by_val, t))
         end
       else
         non_struct(t, context)
